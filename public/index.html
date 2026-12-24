@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>포켓LLM</title>
+<meta name="theme-color" content="#f6f7f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161917" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="포켓LLM">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h16"/></symbol>
+  <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+  <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="10" r="1.5"/><path d="m4 17 5-4 3.5 2.5L16 12l4.5 4"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17"/></symbol>
+  <symbol id="i-think" viewBox="0 0 24 24"><path d="M9 17.5h6M10 20.5h4M12 3.5a6 6 0 0 0-3.5 10.9c.4.3.5.7.5 1.1h6c0-.4.1-.8.5-1.1A6 6 0 0 0 12 3.5Z"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 5.5a2 2 0 0 0-2-1.5H6.5A2.5 2.5 0 0 0 4 6.5v7a2 2 0 0 0 1.5 2"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-4.9M19 4v4h-4"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></symbol>
+</svg>
+
+<div id="app">
+  <header>
+    <button class="icon" id="menuBtn" aria-label="대화 목록"><svg><use href="#i-menu"/></svg></button>
+    <button id="modelBtn" aria-haspopup="dialog"><span id="modelName">모델 확인 중</span><svg><use href="#i-down"/></svg></button>
+    <button class="icon" id="newBtn" aria-label="새 대화"><svg><use href="#i-new"/></svg></button>
+  </header>
+  <div id="notice" role="alert" hidden></div>
+  <main id="scroll"><div id="messages"></div></main>
+  <button id="toBottom" class="icon" aria-label="맨 아래로" hidden><svg><use href="#i-down"/></svg></button>
+  <form id="composer">
+    <div id="thumbs" hidden></div>
+    <textarea id="input" rows="1" placeholder="메시지 입력" aria-label="메시지 입력" enterkeyhint="enter"></textarea>
+    <div class="tools">
+      <button type="button" class="chip only" id="photoBtn" aria-label="사진 첨부"><svg><use href="#i-photo"/></svg></button>
+      <button type="button" class="chip" id="webBtn" aria-pressed="false"><svg><use href="#i-globe"/></svg><span>웹 검색</span></button>
+      <button type="button" class="chip" id="thinkBtn" aria-haspopup="dialog"><svg><use href="#i-think"/></svg><span id="thinkLabel">생각</span></button>
+      <button type="submit" id="sendBtn" aria-label="보내기" disabled><svg><use href="#i-send"/></svg></button>
+    </div>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+  </form>
+</div>
+
+<dialog id="drawer" aria-label="대화 목록">
+  <div class="drawer-head"><strong>포켓LLM</strong><button class="text" id="drawerNew">새 대화</button></div>
+  <nav id="convList"></nav>
+</dialog>
+<dialog id="sheet"><div id="sheetBody"></div></dialog>
+
+<script src="/vendor/marked.js"></script>
+<script src="/vendor/purify.js"></script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
