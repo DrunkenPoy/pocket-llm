@@ -33,6 +33,7 @@
   <symbol id="i-prev" viewBox="0 0 24 24"><path d="m14 7-5 5 5 5"/></symbol>
   <symbol id="i-next" viewBox="0 0 24 24"><path d="m10 7 5 5-5 5"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><path d="M13.5 13.5h3v3M20 13.5v.01M13.5 20v.01M20 17v3h-3"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></symbol>
 </svg>
 
@@ -40,6 +41,7 @@
   <header>
     <button class="icon" id="menuBtn" aria-label="대화 목록"><svg><use href="#i-menu"/></svg></button>
     <button id="modelBtn" aria-haspopup="dialog"><span id="modelWarn" class="dot" role="img" aria-label="여유 메모리 부족" hidden></span><span id="modelName">모델 확인 중</span><svg><use href="#i-down"/></svg></button>
+    <button class="icon" id="qrBtn" aria-label="휴대폰에서 열기" title="휴대폰에서 열기" aria-haspopup="dialog" hidden><svg><use href="#i-qr"/></svg></button>
     <button class="icon" id="newBtn" aria-label="새 대화"><svg><use href="#i-new"/></svg></button>
   </header>
   <div id="notice" role="alert" hidden></div>
@@ -66,7 +68,7 @@
 <dialog id="drawer" aria-label="대화 목록">
   <div class="drawer-head"><strong>포켓LLM</strong><button class="text" id="drawerNew">새 대화</button></div>
   <nav id="convList"></nav>
-  <div class="drawer-foot"><button class="text" id="phoneBtn" hidden>휴대폰 연결</button><button class="text" id="getModelBtn" hidden>모델 받기</button><button class="text" id="installBtn" hidden>이 기기에 앱으로 설치</button><button class="text" id="helpBtn">Tailscale 연결 도움말</button></div>
+  <div class="drawer-foot"><button class="text" id="phoneBtn" hidden>휴대폰에서 열기</button><button class="text" id="getModelBtn" hidden>모델 받기</button><button class="text" id="installBtn" hidden>이 기기에 앱으로 설치</button><button class="text" id="helpBtn">Tailscale 연결 도움말</button></div>
 </dialog>
 <dialog id="sheet"><div id="sheetBody"></div></dialog>
 <dialog id="setup" aria-label="포켓LLM 준비">

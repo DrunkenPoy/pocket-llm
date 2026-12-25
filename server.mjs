@@ -235,6 +235,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
     }],
     // 처음 설치할 때의 준비와 설정(lib/setup.mjs). 서버가 도는 컴퓨터에서만 쓸 수 있다.
     ['GET', /^\/api\/setup$/, async (req) => { onlyLocal(req); return setup.status(); }],
+    ['GET', /^\/api\/setup\/phone$/, async (req) => { onlyLocal(req); return setup.phone(); }],
     ['POST', /^\/api\/setup\/(start|cancel|link|autostart)$/, async (req, what) => {
       onlyLocal(req);
       const b = await body(req);

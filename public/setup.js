@@ -4,6 +4,16 @@ const size = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + 'GB' : Math.round(n / 1e6)
 const left = (s) => s < 60 ? '1분 안쪽' : s < 3600 ? `약 ${Math.round(s / 60)}분` : `약 ${Math.floor(s / 3600)}시간 ${Math.round(s % 3600 / 60)}분`;
 const PHASE = { start: 'AI 엔진을 켜는 중', engine: 'AI 엔진 받는 중', unpack: 'AI 엔진 설치하는 중', model: 'AI 모델 받는 중', check: '받은 모델 확인하는 중' };
 
+// QR 코드를 그린 그림. 어두운 화면에서도 읽히게 흰 바탕과 여백을 둔다.
+export function qrCanvas(text) {
+  const q = window.qrcode(0, 'M'); q.addData(text); q.make();
+  const n = q.getModuleCount(), c = Object.assign(document.createElement('canvas'), { width: (n + 8) * 6, height: (n + 8) * 6, className: 'qr' }), g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#000';
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect((x + 4) * 6, (y + 4) * 6, 6, 6);
+  c.setAttribute('role', 'img'); c.setAttribute('aria-label', `${text} QR 코드`);
+  return c;
+}
+
 // 앞말에 받침이 있는지에 따라 조사를 고른다: 맥을, PC를, 컴퓨터를
 const josa = (word, a, b) => word + (word === '맥' ? a : b);
 
@@ -115,20 +125,13 @@ export function createSetupUI({ $, el, api, copy, report, host, onPlatform, onRe
         el('li', {}, qr(l.url), el('div', {}, el('b', { textContent: '2. 포켓LLM 열기' }), p('이 QR 코드를 찍으면 포켓LLM이 열립니다. 브라우저 메뉴에서 홈 화면에 추가하면 앱처럼 쓸 수 있습니다.'), el('div', { className: 'addr', textContent: l.url }), btn('주소 복사', (e) => copy(l.url, e.currentTarget), true)))), auto(), off()];
     });
   }
-  function qr(text) {
-    const q = window.qrcode(0, 'M'); q.addData(text); q.make();
-    const n = q.getModuleCount(), c = el('canvas', { width: (n + 8) * 6, height: (n + 8) * 6, className: 'qr' }), g = c.getContext('2d');
-    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#000';
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect((x + 4) * 6, (y + 4) * 6, 6, 6);
-    c.setAttribute('role', 'img'); c.setAttribute('aria-label', `${text} QR 코드`);
-    return c;
-  }
+  const qr = qrCanvas;
 
   return {
     // 앱을 열 때: 준비가 덜 됐으면 준비 화면을 띄운다. 준비 화면이 필요했으면 true.
     async check() {
       if (!(await load())) return false;
-      $('getModelBtn').hidden = false; $('phoneBtn').hidden = !st.link;
+      $('getModelBtn').hidden = false;
       if ((st.engine.ready && st.installed) || !(st.engine.installable || st.engine.ready)) { if (running()) open('model'); return running(); }
       // 설치된 엔진이 막 켜지는 중이면 잠깐 기다렸다가 다시 본다.
       if (!st.engine.ready && st.engine.found) { for (let i = 0; i < 15 && !st.engine.ready; i++) { await new Promise((r) => setTimeout(r, 1000)); await load(); } if (st.engine.ready && st.installed) return false; }

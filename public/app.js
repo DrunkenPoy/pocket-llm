@@ -1,5 +1,5 @@
 import { mathMarkdown, prepareMath } from './math.js';
-import { createSetupUI } from './setup.js';
+import { createSetupUI, qrCanvas } from './setup.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
@@ -746,8 +746,40 @@ addEventListener('online', () => { if (!$('offline').hidden) reconnect(); });
 
 /* ---------- 처음 준비와 휴대폰 연결 (public/setup.js) ---------- */
 const setupUI = createSetupUI({ $, el, api, copy, report, host, onPlatform: setPlatform, onReady: () => refreshState().catch(report) });
-$('phoneBtn').onclick = () => { $('drawer').close(); attempt(setupUI.phone)(); };
 $('getModelBtn').onclick = () => { $('drawer').close(); attempt(setupUI.models)(); };
+
+/* ---------- 휴대폰에서 열기 (QR 코드) ---------- */
+// 컴퓨터 화면에 QR 코드를 띄운다. 휴대폰 카메라로 찍으면 포켓LLM이 열리고, 대화를 보고 있었다면 그 대화가 열린다.
+// 주소: 테일넷 주소로 연 화면이면 그 주소 그대로, 서버가 도는 컴퓨터에서 연 화면(localhost)이면 서버에 물어본다.
+const phoneSheet = attempt(async () => {
+  const title = () => el('h2', { textContent: '휴대폰에서 열기' });
+  let base = location.hostname.endsWith('.ts.net') ? location.origin : null, info = null;
+  if (!base) {
+    openSheet(title(), el('p', { className: 'hint', textContent: '휴대폰에서 열 주소를 확인하고 있습니다.' }));
+    try { info = await api('/setup/phone'); } catch (e) { closeSheet(); throw e; }
+    if (!$('sheet').open) return; // 기다리는 동안 닫았다
+    base = info.url;
+  }
+  // 설치 앱인데 휴대폰 연결을 아직 끝내지 않았다면 그 화면으로 보낸다.
+  if (!base && info.link != null) { closeSheet(); return setupUI.phone(); }
+  if (!base) return openSheet(title(), el('p', { className: 'hint', textContent: `아직 휴대폰과 연결되어 있지 않습니다. 이 ${host()}에서 Tailscale을 연결한 뒤 다시 눌러 주세요.` }),
+    steps(['연결하기:', `Tailscale을 설치해 로그인하고, 터미널에서 tailscale serve --bg ${location.port || 80} 을 실행합니다.`], ['자세한 방법:', "README의 '휴대폰과 다른 PC에서 쓰기'에 있습니다."]));
+  const conv = S.conv?.id && S.messages.length ? S.conv.id : null;
+  openSheet(title(), el('p', { className: 'hint', textContent: `휴대폰 카메라로 QR 코드를 찍으면 ${conv ? '지금 보는 대화가' : '포켓LLM이'} 휴대폰에서 열립니다. 휴대폰의 Tailscale이 켜져 있어야 합니다.` }),
+    el('div', { className: 'qr-box' }, qrCanvas(`${base}/${conv ? '#c=' + conv : ''}`)), el('div', { className: 'addr', textContent: base }),
+    option('주소 복사', '', false, (e) => copy(base, e.currentTarget.querySelector('b'))),
+    info?.link != null ? option('휴대폰 연결 설정', 'Tailscale 계정, 자동으로 켜기', false, () => { closeSheet(); attempt(setupUI.phone)(); }) : null);
+});
+$('qrBtn').hidden = $('phoneBtn').hidden = PHONE; // 휴대폰에서는 찍을 기기가 자기 자신이라 숨긴다
+$('qrBtn').onclick = phoneSheet;
+$('phoneBtn').onclick = () => { $('drawer').close(); phoneSheet(); };
+// QR 코드로 넘겨받은 대화(#c=…). 읽은 뒤에는 주소에서 지워, 새로 고치거나 홈 화면에 추가할 때 따라가지 않게 한다.
+function takeLink() {
+  const m = /^#c=([\w-]{1,80})$/.exec(location.hash);
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  return m ? m[1] : null;
+}
+addEventListener('hashchange', () => { const id = takeLink(); if (id) openConv(id); });
 
 /* ---------- 화면 높이(키보드)와 시작 ---------- */
 const vv = window.visualViewport;
@@ -766,5 +798,5 @@ document.addEventListener('visibilitychange', () => {
   refreshState().then(() => S.live || notice(), report);
 });
 renderAll();
-attempt(async () => { if (await setupUI.check().catch(() => false)) return; await refreshState(); const last = store.get('conv'); if (last) { S.conv = { id: last }; await reload(last); } })();
+attempt(async () => { if (await setupUI.check().catch(() => false)) return; await refreshState(); const last = takeLink() ?? store.get('conv'); if (last) { S.conv = { id: last }; await reload(last); } })();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

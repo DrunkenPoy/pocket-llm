@@ -230,3 +230,6 @@ dialog::backdrop { background: #0007; }
 .qr { width: 148px; height: 148px; border-radius: 10px; flex: none; image-rendering: pixelated; border: 1px solid var(--line); }
 #setup .addr { margin: 0 0 8px; padding: 8px 12px; background: var(--code); border-radius: 10px; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 @media (max-width: 420px) { .phone-steps li { flex-direction: column; } }
+/* 휴대폰에서 열기 */
+.qr-box { display: flex; justify-content: center; margin: 4px 12px 12px; }
+.qr-box .qr { width: 216px; height: 216px; }

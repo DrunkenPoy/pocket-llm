@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { readMemory } from '../lib/memory.mjs';
 import { createApp, hostAllowed, waitForPort } from '../server.mjs';
 import { openStore } from '../lib/db.mjs';
-import { createSetup, recommend, download, CATALOG } from '../lib/setup.mjs';
+import { createSetup, recommend, download, catalogFor } from '../lib/setup.mjs';
+import { serveUrl, findServeUrl } from '../lib/tailnet.mjs';
 import { createOllama } from '../lib/ollama.mjs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -71,7 +72,7 @@ async function fakeOllama() {
 async function setup(t, opts = {}) {
   const ollama = await fakeOllama();
   t.after(() => ollama.close());
-  const app = createApp({ dbPath: ':memory:', ollamaUrl: ollama.url, search: opts.search ?? (async () => []), memory: opts.memory ?? (async () => ({ total: 32e9, available: 32e9 })), slowMs: opts.slowMs, extract: opts.extract, defaultModel: opts.defaultModel ?? '' });
+  const app = createApp({ dbPath: ':memory:', ollamaUrl: ollama.url, search: opts.search ?? (async () => []), memory: opts.memory ?? (async () => ({ total: 32e9, available: 32e9 })), slowMs: opts.slowMs, extract: opts.extract, defaultModel: opts.defaultModel ?? '', setup: { serve: async () => null, ...opts.setup } });
   const port = await listen(app.server);
   t.after(() => { app.server.closeAllConnections(); app.server.close(); });
   const base = `http://127.0.0.1:${port}`;
@@ -1016,7 +1017,13 @@ test('준비: 이 컴퓨터에서 연 요청만 설정을 바꿀 수 있다', as
 test('준비: 메모리에 맞는 모델 권하기', () => {
   assert.deepEqual([8, 16, 24, 32, 64].map((g) => recommend(g * 2 ** 30)), ['gemma4:e2b', 'gemma4:e4b', 'gemma4:12b', 'gemma4:12b', 'gemma4:26b']);
   assert.equal(recommend(15.7 * 2 ** 30), 'gemma4:e4b'); // 16GB 컴퓨터는 15.7GB 안팎으로 알려 준다
-  assert.ok(CATALOG.every((m) => m.size > 1e9));
+  // Apple Silicon 맥은 작은 두 모델을 다른 컴퓨터와 같은 형식으로 받고, 큰 두 모델은 맥용 크기를 안내한다.
+  const pc = catalogFor('win32', 'x64'), mac = catalogFor('darwin', 'arm64');
+  assert.deepEqual(catalogFor('darwin', 'x64'), pc);
+  assert.deepEqual(mac.map((m) => [m.name, m.size / 1e9]), [['gemma4:e2b-it-q4_K_M', 4.6], ['gemma4:e4b-it-q4_K_M', 6.6], ['gemma4:12b', 7.7], ['gemma4:26b', 16.1]]);
+  assert.deepEqual(pc.map((m) => m.size / 1e9), [4.6, 6.6, 8, 18.7]);
+  assert.equal(recommend(16 * 2 ** 30, mac), 'gemma4:e4b-it-q4_K_M');
+  assert.deepEqual(pc.map((m) => m.title), mac.map((m) => m.title));
 });
 
 test('준비: 끊기면 이어서 받고, 내용이 다르면 버린다', async (t) => {
@@ -1060,8 +1067,8 @@ test('준비: 엔진 설치 → 실행 → 모델 받기, 휴대폰 연결', { s
   const files = http.createServer((_q, s) => s.end(tgz)); const url = `http://127.0.0.1:${await listen(files)}/e.tgz`; t.after(() => files.close());
   const linkBin = join(dir, 'link'), linkLog = join(dir, 'link.txt');
   writeFileSync(linkBin, `#!/bin/sh\necho "$@" > "${linkLog}"\necho '{"state":"ready","url":"https://x.ts.net"}'\nwhile read -r l; do echo "$l" >> "${linkLog}"; done\necho end >> "${linkLog}"\n`); chmodSync(linkBin, 0o755);
-  const make = () => createSetup({ ollama: createOllama(`http://127.0.0.1:${port}`), home, linkBin, port: () => 4321, url, find: () => null, log: () => {},
-    spec: { file: 'e.tgz', size: tgz.length, room: 1, sha256: createHash('sha256').update(tgz).digest('hex') }, shell: { autostart: false, setAutostart(on) { this.autostart = on; } } });
+  const make = () => createSetup({ ollama: createOllama(`http://127.0.0.1:${port}`), home, linkBin, port: () => 4321, url, find: () => null, log: () => {}, serve: async (port) => port === 4321 ? 'https://direct.ts.net' : null,
+    catalog: catalogFor('linux', 'x64'), spec: { file: 'e.tgz', size: tgz.length, room: 1, sha256: createHash('sha256').update(tgz).digest('hex') }, shell: { autostart: false, setAutostart(on) { this.autostart = on; } } });
   let s = make(); t.after(() => s.close());
   await s.boot();
   let st = await s.status();
@@ -1082,9 +1089,11 @@ test('준비: 엔진 설치 → 실행 → 모델 받기, 휴대폰 연결', { s
   s.cancel();
   await until(async () => (await s.status()).task === null, '취소');
 
+  assert.deepEqual(await s.phone(), { url: 'https://direct.ts.net', link: false }); // 휴대폰 연결을 켜기 전에는 직접 연결해 둔 주소
   s.setAutostart(true); s.setLink({ on: true });
   st = await until(async () => { const x = await s.status(); return x.link.state === 'ready' && x; }, '연결');
   assert.equal(st.link.url, 'https://x.ts.net'); assert.equal(st.autostart.on, true);
+  assert.deepEqual(await s.phone(), { url: 'https://x.ts.net', link: true });
   assert.match(readFileSync(linkLog, 'utf8'), /-dir .*home dir\/link -port 4321/);
   await s.close();
   await until(async () => /end/.test(readFileSync(linkLog, 'utf8')), '연결 프로그램 종료');
@@ -1096,4 +1105,32 @@ test('준비: 엔진 설치 → 실행 → 모델 받기, 휴대폰 연결', { s
   s.setLink({ logout: true });
   await until(async () => /logout/.test(readFileSync(linkLog, 'utf8')), '로그아웃');
   assert.equal((await s.status()).link.on, false);
+});
+
+test('휴대폰에서 열 주소: tailscale serve 설정에서 찾기', async () => {
+  const web = (proxy) => ({ Handlers: { '/': { Proxy: proxy } } });
+  const cfg = { TCP: { 443: { HTTPS: true } }, Web: { 'My-Mac.tail0abc.ts.net:443': web('http://127.0.0.1:8787') } };
+  assert.equal(serveUrl(cfg, 8787), 'https://my-mac.tail0abc.ts.net');
+  assert.equal(serveUrl(cfg, 9000), null); // 다른 프로그램으로 넘기는 주소는 쓰지 않는다
+  assert.equal(serveUrl({ TCP: { 8443: { HTTPS: true } }, Web: { 'a.b.ts.net:8443': web('http://localhost:8787/') } }, 8787), 'https://a.b.ts.net:8443');
+  assert.equal(serveUrl({ Foreground: { s1: cfg } }, 8787), 'https://my-mac.tail0abc.ts.net');
+  assert.equal(serveUrl({ TCP: { 80: { HTTP: true } }, Web: { 'a.b.ts.net:80': web('http://127.0.0.1:8787') } }, 8787), null); // HTTPS만
+  assert.equal(serveUrl({ TCP: { 443: { HTTPS: true } }, Web: { 'evil.example.com:443': web('http://127.0.0.1:8787') } }, 8787), null);
+  assert.equal(serveUrl({ TCP: { 443: { HTTPS: true } }, Web: { 'a.b.ts.net:443': { Handlers: { '/x': { Proxy: 'http://127.0.0.1:8787' } } } } }, 8787), null);
+  for (const empty of [null, {}, { Web: null }, 'x']) assert.equal(serveUrl(empty, 8787), null);
+  // 여러 tailscale 가운데 연결해 둔 쪽의 주소를 쓴다. 답이 없는 명령은 기다리지 않는다.
+  const asked = [];
+  const run = async (bin, args) => { asked.push([bin, ...args].join(' ')); return bin === 'b' ? cfg : null; };
+  assert.equal(await findServeUrl(8787, { list: [['a', '--socket=s'], ['b'], ['c']], run }), 'https://my-mac.tail0abc.ts.net');
+  assert.deepEqual(asked, ['a --socket=s', 'b']);
+  assert.equal(await findServeUrl(8787, { list: [], run }), null);
+  assert.equal(await findServeUrl(8787, { list: [['a']], run: () => new Promise(() => {}), limit: 30 }), null);
+});
+
+test('휴대폰에서 열 주소: 이 컴퓨터에서 연 화면에만 알려 준다', async (t) => {
+  const { api } = await setup(t, { setup: { serve: async () => 'https://my-mac.tail0abc.ts.net' } });
+  assert.deepEqual((await api('/setup/phone')).body, { url: 'https://my-mac.tail0abc.ts.net', link: null });
+  assert.equal((await api('/setup/phone', 'GET', undefined, { 'x-forwarded-for': '100.64.0.9' })).status, 403);
+  const none = await setup(t);
+  assert.deepEqual((await none.api('/setup/phone')).body, { url: null, link: null });
 });
