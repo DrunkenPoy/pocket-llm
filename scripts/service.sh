@@ -1,6 +1,6 @@
 #!/bin/sh
 # 포켓LLM 서버를 로그인할 때 자동으로 켜고, 꺼지면 다시 켠다 (macOS LaunchAgent).
-#   sh scripts/service.sh install | uninstall | restart | status
+#   sh scripts/service.sh install | uninstall | restart [--force] | status
 set -eu
 LABEL=com.pocketllm.server
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,6 +12,14 @@ PORT="${PORT:-8787}"
 stop() {
   launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || return 0
   i=0; while launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+}
+
+# 맥 화면에 답을 기다리는 시스템 창(파일 접근 허용 요청 등)이 떠 있는지 본다. 화면이 잠겨 있어도 보인다.
+# 그런 창이 떠 있는 동안에는 launchd가 새로 띄운 서버가 외장하드의 첫 파일을 여는 데서 멈춘다.
+# (2026-12-25 03:33: 다른 프로그램의 허용 창이 떠 있는 줄 모르고 다시 시작했다가, 사용자가 창에 답할 때까지 6시간 동안 멈춰 있었다.)
+dialog_waiting() {
+  n="$(/usr/bin/osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))).filter((w) => w.kCGWindowOwnerName === "UserNotificationCenter" && w.kCGWindowBounds.Width >= 120 && w.kCGWindowBounds.Height >= 80).length' 2>/dev/null || echo 0)"
+  [ "${n:-0}" -gt 0 ]
 }
 
 case "${1:-}" in
@@ -46,7 +54,26 @@ EOF
   echo "설치했습니다. 주소: http://localhost:$PORT  로그: $LOG"
   ;;
 uninstall) stop; rm -f "$PLIST"; echo "제거했습니다." ;;
-restart) launchctl kickstart -k "$DOMAIN/$LABEL" ;;
+restart)
+  if [ "${2:-}" != "--force" ] && dialog_waiting; then
+    echo "맥 화면에 답을 기다리는 창이 떠 있어 다시 시작하지 않았습니다. 지금 다시 시작하면 새 서버가 외장하드를 열지 못하고 멈춥니다." >&2
+    echo "맥에서 그 창에 답한 뒤 다시 실행하세요. (그래도 하려면: restart --force)" >&2
+    exit 1
+  fi
+  launchctl kickstart -k "$DOMAIN/$LABEL"
+  # 새 서버가 실제로 응답할 때까지 기다려 본다.
+  i=0
+  until curl -sf -m 2 -o /dev/null "http://127.0.0.1:$PORT/api/state"; do
+    i=$((i + 1))
+    if [ $i -ge 15 ]; then
+      echo "30초가 지나도 서버가 응답하지 않습니다. 맥 화면에 허용 창이 떠 있는지 확인하세요." >&2
+      echo "급하면 터미널에서 직접 띄울 수 있습니다: cd \"$ROOT\" && node server.mjs  (자동 실행 서버가 깨어나면 이 서버를 끄는 즉시 넘겨받습니다)" >&2
+      exit 1
+    fi
+    sleep 2
+  done
+  echo "다시 시작했습니다."
+  ;;
 status)
   launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -E "^\s*(state|pid|last exit code) =" || echo "설치되어 있지 않습니다."
   [ -f "$LOG" ] && tail -n 8 "$LOG"
