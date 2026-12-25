@@ -87,7 +87,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
     });
   }
   // 첨부 파일에 쓸 수 있는 분량을 정한다. 지금 묻는 파일(tokens)이 메모리 때문에 다 들어가지 못하면, 일부만 읽히지 않고 보내기 전에 막는다.
-  // 긴 입력은 메모리를 더 쓰는데, 모자란 채로 시작하면 맥 전체가 느려진다(lib/files.mjs 참고).
+  // 긴 입력은 메모리를 더 쓰는데, 모자란 채로 시작하면 컴퓨터 전체가 느려진다(lib/files.mjs 참고).
   async function attachRoom(s, tokens) {
     const [mem, loaded] = await Promise.all([memory(), ollama.loaded()]);
     const budget = attachBudget(s.model, mem, loaded, s.webSearch);
@@ -113,7 +113,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
       const def = (models.find((m) => m.name === defaultModel || m.name === `${defaultModel}:latest`) ?? models[0])?.name ?? null;
       // needs: 올렸을 때 쓸 메모리(어림), fit: 지금 여유 메모리에 들어가는지
       // attach: 첨부 파일에 쓸 수 있는 토큰 수와, 그 한도가 문맥(context) 때문인지 메모리(memory) 때문인지
-      return { models: models.map((m) => ({ ...m, needs: neededFor(m.size), fit: modelFit(m, mem, loaded), attach: attachBudget(m, mem, loaded, false) })), loaded, memory: mem, defaultModel: def };
+      return { models: models.map((m) => ({ ...m, needs: neededFor(m.size), fit: modelFit(m, mem, loaded), attach: attachBudget(m, mem, loaded, false) })), loaded, memory: mem, defaultModel: def, platform: process.platform };
     }],
     ['GET', /^\/api\/conversations$/, async () => {
       const active = new Set(jobs.activeIds());
@@ -262,7 +262,9 @@ export async function waitForPort(port, { interval = 10000, log = console.log } 
 }
 
 // 이 파일을 직접 실행했을 때만 서버를 띄운다. import.meta.main은 Node 22.18부터 있어서, 그보다 옛 버전에서는 경로를 비교한다.
-const isMain = import.meta.main ?? (!!process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href);
+// 윈도우는 드라이브 글자의 대소문자가 다르게 올 수 있어 대소문자를 가리지 않고 비교한다.
+const sameFile = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+const isMain = import.meta.main ?? (!!process.argv[1] && sameFile(import.meta.url, pathToFileURL(realpathSync(process.argv[1])).href));
 if (isMain) {
   const port = Number(process.env.PORT ?? 8787);
   // 코드와 데이터를 외장 드라이브에 둘 수 있다. 드라이브가 빠지면 종료해서, 다시 연결됐을 때 새로 시작되게 한다(scripts/service.sh).
@@ -276,6 +278,6 @@ if (isMain) {
   // 데이터베이스는 포트를 차지한 뒤에 연다. 기다리는 서버가 실행 중인 서버의 답변을 '중단'으로 표시하면 안 된다.
   const { server } = createApp({ dbPath: process.env.DB_PATH ?? join(ROOT, 'data', 'pocket.db'), ollamaUrl: process.env.OLLAMA_URL });
   server.on('error', (e) => { console.error(`${new Date().toISOString()} 서버 오류: ${e.message}`); process.exit(1); });
-  // 이 맥 안에서만 듣는다. 휴대폰 접속은 tailscale serve가 암호화해서 넘겨준다.
+  // 이 컴퓨터 안에서만 듣는다. 휴대폰 접속은 tailscale serve가 암호화해서 넘겨준다.
   server.listen(port, '127.0.0.1', () => console.log(`${new Date().toISOString()} 포켓LLM: http://localhost:${port} (pid ${process.pid})`));
 }

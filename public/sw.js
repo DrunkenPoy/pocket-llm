@@ -1,4 +1,4 @@
-// 앱 화면만 저장해 둔다. 맥에 연결되지 않아도 앱이 열리고 안내를 보여줄 수 있다. 대화 내용은 저장하지 않는다.
+// 앱 화면만 저장해 둔다. 서버에 연결되지 않아도 앱이 열리고 안내를 보여줄 수 있다. 대화 내용은 저장하지 않는다.
 const CACHE = 'pocket-v1';
 const SHELL = ['/', '/style.css', '/app.js', '/vendor/marked.js', '/vendor/purify.js', '/icon-192.png', '/manifest.webmanifest'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); });

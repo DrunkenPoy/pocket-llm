@@ -2,6 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readMemory } from '../lib/memory.mjs';
 import { createApp, hostAllowed, waitForPort } from '../server.mjs';
 import { openStore } from '../lib/db.mjs';
 import { parseResults, isPublicAddress, fetchPublic, htmlToText, cleanQuery } from '../lib/search.mjs';
@@ -100,7 +105,9 @@ test('모델 목록: 대화용 모델만, 생각 기본값은 빠른 쪽', async
 
 test('다른 사람의 환경: 옛 버전의 Ollama, 모델이 하나도 없을 때, 기본 모델 설정', async (t) => {
   const { ollama, api, done } = await setup(t, { defaultModel: 'plain' });
-  assert.equal((await api('/state')).body.defaultModel, 'muse:30b', '정한 모델이 없으면 첫 모델');
+  const first = (await api('/state')).body;
+  assert.equal(first.defaultModel, 'muse:30b', '정한 모델이 없으면 첫 모델');
+  assert.equal(first.platform, process.platform, '화면이 서버가 도는 컴퓨터를 맥, PC로 가려 부른다');
   // 옛 버전의 Ollama는 모델이 할 수 있는 일(capabilities)을 알려 주지 않는다. 임베딩 모델만 빼고 대화용으로 본다.
   ollama.models['old:7b'] = { details: { family: 'llama' } };
   ollama.models['nomic-embed-text:latest'] = { details: { family: 'nomic-bert' } };
@@ -760,4 +767,44 @@ test('보안: 다른 사이트의 페이지가 보낸 요청은 받지 않고, �
   const boom = await api('/state');
   assert.deepEqual([boom.status, boom.body.error], [500, '서버에서 오류가 났습니다. 잠시 뒤에 다시 시도해 주세요.']);
   assert.equal(logged.mock.callCount(), 1, '자세한 내용은 서버 로그에 남긴다');
+});
+
+/* ---------- 윈도우에서 서버 돌리기 ---------- */
+test('맥이 아닌 컴퓨터에서는 여유 메모리를 모른다고 답한다(그래픽 카드 메모리에 올라가는 모델을 잘못 막지 않게)', async (t) => {
+  const real = process.platform;
+  t.after(() => Object.defineProperty(process, 'platform', { value: real }));
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  const m = await readMemory();
+  assert.ok(m.total > 0);
+  assert.equal(m.available, null);
+});
+
+test('윈도우용 자동 실행: 서버를 띄워 두고, 꺼지면 다시 띄운다', async (t) => {
+  const dir = mkdtempSync(join(os.tmpdir(), 'pocketllm 시험 ')); // 빈칸과 한글이 든 경로
+  const probe = http.createServer(); const port = await listen(probe); await new Promise((r) => probe.close(r));
+  const cfg = join(dir, 'service.json'), pidFile = join(dir, 'service.pid'), log = join(dir, 'pocketllm.log');
+  // 윈도우 PowerShell이 쓰는 것처럼 맨 앞에 BOM을 붙인다
+  writeFileSync(cfg, '\uFEFF' + JSON.stringify({ env: { PORT: String(port), DB_PATH: join(dir, 'p.db'), OLLAMA_URL: 'http://127.0.0.1:9' }, wait: 200 }));
+  const sup = spawn(process.execPath, [fileURLToPath(new URL('../scripts/run-service.mjs', import.meta.url)), cfg], { stdio: 'ignore' });
+  const serverPid = () => { try { return JSON.parse(readFileSync(pidFile, 'utf8')).server; } catch { return null; } };
+  t.after(async () => {
+    const pid = serverPid();
+    sup.kill(); // 윈도우에서는 감시 프로세스만 바로 꺼지므로 서버도 따로 끈다
+    if (pid) try { process.kill(pid); } catch { /* 이미 꺼짐 */ }
+    await sleep(300);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+  const up = async () => { for (let i = 0; i < 150; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/`)).ok) return true; } catch { /* 아직 */ } await sleep(100); } return false; };
+  assert.ok(await up(), '서버가 뜬다');
+  const first = serverPid();
+  assert.ok(first > 0);
+  assert.equal((await (await fetch(`http://127.0.0.1:${port}/api/conversations`)).json()).length, 0, '설정 파일의 DB를 쓴다');
+
+  process.kill(first); // 서버가 죽으면
+  for (let i = 0; i < 150 && (serverPid() === first || !serverPid()); i++) await sleep(100);
+  assert.ok(serverPid() && serverPid() !== first, '새 서버를 띄운다');
+  assert.ok(await up());
+  const text = readFileSync(log, 'utf8');
+  assert.match(text, /서버가 꺼졌습니다/);
+  assert.equal(text.split(`포켓LLM: http://localhost:${port}`).length - 1, 2, '서버의 출력이 로그에 남는다');
 });

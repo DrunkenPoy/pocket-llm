@@ -6,19 +6,22 @@ const iconBtn = (name, label, onclick) => { const b = el('button', { type: 'butt
 const S = { models: [], loaded: [], conv: null, messages: [], model: null, think: null, webSearch: false, photos: [], files: [], live: null, sending: false, view: 0 };
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
 
+// 서버가 도는 컴퓨터를 부르는 말. 서버가 알려 준 것을 기억해 두었다가, 연결이 안 될 때의 안내에도 쓴다.
+const HOSTS = { darwin: '맥', win32: 'PC' };
+const host = () => HOSTS[store.get('platform')] ?? '컴퓨터';
 async function api(path, { method = 'GET', body } = {}) {
   let res;
-  // 맥이 응답하지 않으면 한참 기다리게 되므로, 조회는 3.5초가 지나면 연결 안내부터 보여 주고 6초에서 끊는다.
+  // 서버가 응답하지 않으면 한참 기다리게 되므로, 조회는 3.5초가 지나면 연결 안내부터 보여 주고 6초에서 끊는다.
   // 보내기는 파일을 올리느라 오래 걸릴 수 있어 끊지 않는다.
   const get = method === 'GET', slow = get && setTimeout(() => offline(true), 3500);
   try {
     res = await fetch('/api' + path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body), signal: get ? AbortSignal.timeout(6000) : undefined });
-  } catch { throw Object.assign(new Error('맥에 연결할 수 없습니다.'), { offline: true }); } finally { clearTimeout(slow); }
+  } catch { throw Object.assign(new Error(`${host()}에 연결할 수 없습니다.`), { offline: true }); } finally { clearTimeout(slow); }
   if (!$('offline').hidden) offline(false);
   const data = await res.json().catch(() => ({}));
   // 포켓LLM 서버가 꺼져 있으면 Tailscale이 대신 502~504를 돌려준다.
   const down = !data.error && res.status >= 502 && res.status <= 504;
-  if (!res.ok) throw Object.assign(new Error(down ? '맥의 포켓LLM 서버가 꺼져 있습니다. 맥에 외장하드가 연결되어 있는지 확인하세요.' : data.error ?? `서버 오류 (${res.status})`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(down ? `${host()}의 포켓LLM 서버가 꺼져 있습니다. 서버를 다시 켜 주세요. 코드를 외장 드라이브에 두었다면 연결되어 있는지도 확인하세요.` : data.error ?? `서버 오류 (${res.status})`), { status: res.status });
   return data;
 }
 const NO_MODELS = 'Ollama에 대화용 모델이 없습니다. 서버가 도는 컴퓨터의 터미널에서 "ollama pull 모델이름"으로 받은 뒤 이 화면을 다시 열어 주세요.';
@@ -60,6 +63,7 @@ function pickModel(name, think) {
 async function refreshState() {
   const st = await api('/state');
   S.models = st.models; S.loaded = st.loaded; S.memory = st.memory;
+  if (st.platform && st.platform !== store.get('platform')) { store.set('platform', st.platform); if (!S.messages.length) renderAll(); }
   // 처음 설치한 사람은 모델이 하나도 없을 수 있다. 받는 방법을 알려 주고, 받으면 안내를 내린다.
   const had = noModels; noModels = !S.models.length;
   if (noModels || had) notice();
@@ -221,7 +225,7 @@ function assistantView(m) {
 let views = new Map();
 function renderAll() {
   views = new Map();
-  if (!S.messages.length) $('messages').replaceChildren(el('div', { className: 'empty' }, el('h1', { textContent: '무엇을 도와드릴까요?' }), el('p', { textContent: '대화는 이 맥에서만 처리하고 저장합니다.' })));
+  if (!S.messages.length) $('messages').replaceChildren(el('div', { className: 'empty' }, el('h1', { textContent: '무엇을 도와드릴까요?' }), el('p', { textContent: `대화는 내 ${host()}에서만 처리하고 저장합니다.` })));
   else $('messages').replaceChildren(...S.messages.map((m) => {
     if (m.role === 'user') return userView(m);
     const v = assistantView(m); views.set(m.id, v); v.update(); return v.root;
@@ -272,7 +276,7 @@ function attach(cid) {
   es.onerror = () => { // 끊기면 EventSource가 스스로 다시 잇고, snapshot으로 이어받는다.
     if (!mine()) return;
     if (es.readyState === EventSource.CLOSED) { detach(); syncControls(); reload(cid); }
-    else notice('연결이 끊겨 다시 잇는 중입니다. 답변은 맥에서 계속 만들어지고 있습니다.');
+    else notice(`연결이 끊겨 다시 잇는 중입니다. 답변은 ${host()}에서 계속 만들어지고 있습니다.`);
   };
   syncControls();
 }
@@ -400,8 +404,8 @@ function attachNote() {
   const roomy = (x) => x.attach?.by === 'context' || x.attach?.tokens >= 4000;
   const tight = !!m && S.files.length > 0 && !roomy(m);
   const alt = tight ? S.models.filter((x) => x.size < m.size && roomy(x)).sort((a, b) => a.size - b.size)[0] : null;
-  const text = S.sending && (S.files.length || S.photos.length) ? '첨부한 것을 맥으로 보내 읽는 중입니다.'
-    : !tight ? '' : '지금 여유 메모리로는 이 모델이 긴 파일을 읽기 어렵습니다. ' + (alt ? `파일을 읽힐 때는 ${shortName(alt.name)} 모델이 알맞습니다.` : '맥에서 다른 앱을 닫아 메모리를 비워 보세요.');
+  const text = S.sending && (S.files.length || S.photos.length) ? '첨부한 것을 보내서 읽는 중입니다.'
+    : !tight ? '' : '지금 여유 메모리로는 이 모델이 긴 파일을 읽기 어렵습니다. ' + (alt ? `파일을 읽힐 때는 ${shortName(alt.name)} 모델이 알맞습니다.` : `${host()}에서 다른 앱을 닫아 메모리를 비워 보세요.`);
   n.hidden = !text; n.classList.toggle('warn', tight && !S.sending);
   if (n.textContent !== text) n.textContent = text;
 }
@@ -473,6 +477,7 @@ function offline(on) {
   clearInterval(retryTimer); retryTimer = null;
   if (!on) return;
   notice();
+  $('offlineTitle').textContent = `${host()}에 연결할 수 없습니다.`;
   $('offlineText').textContent = `${PHONE ? '휴대폰' : '이 컴퓨터'}의 Tailscale이 꺼져 있으면 켜 주세요. 켜지면 자동으로 다시 연결합니다.`;
   $('tsOpen').hidden = DEVICE !== 'android'; $('tsOpen').href = LINKS.android;
   retryTimer = setInterval(() => { if (document.visibilityState === 'visible') reconnect(); }, 4000);
@@ -490,7 +495,7 @@ $('retryBtn').onclick = async (e) => {
 const linkOption = (title, sub, href) => el('div', { className: 'opt' }, el('a', { href, rel: 'noopener', ...(href.startsWith('https:') ? { target: '_blank' } : {}) }, el('b', { textContent: title }), el('small', { textContent: sub })));
 const steps = (...items) => el('ol', { className: 'steps' }, ...items.map(([head, body]) => el('li', {}, el('b', { textContent: head }), ' ' + body)));
 function connectSheet() {
-  const nodes = [el('h2', { textContent: 'Tailscale 연결' }), el('p', { className: 'hint', textContent: '집 밖에서는 Tailscale이 켜져 있어야 맥에 연결됩니다. 켜고 돌아오면 자동으로 다시 연결합니다.' })];
+  const nodes = [el('h2', { textContent: 'Tailscale 연결' }), el('p', { className: 'hint', textContent: `집 밖에서는 Tailscale이 켜져 있어야 ${host()}에 연결됩니다. 켜고 돌아오면 자동으로 다시 연결합니다.` })];
   if (DEVICE === 'android') nodes.push(
     linkOption('Tailscale 앱 열기', '앱에서 연결 스위치를 켜세요', LINKS.android),
     el('p', { className: 'hint', textContent: '한 번 해 두면 편한 설정' }),

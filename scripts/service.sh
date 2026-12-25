@@ -73,7 +73,7 @@ restart)
   launchctl kickstart -k "$DOMAIN/$LABEL"
   # 새 서버가 실제로 응답할 때까지 기다려 본다.
   i=0
-  until curl -sf -m 2 -o /dev/null "http://127.0.0.1:$PORT/api/state"; do
+  until curl -sf -m 2 -o /dev/null "http://127.0.0.1:$PORT/"; do
     i=$((i + 1))
     if [ $i -ge 15 ]; then
       echo "30초가 지나도 서버가 응답하지 않습니다. 맥 화면에 허용 창이 떠 있는지 확인하세요." >&2
