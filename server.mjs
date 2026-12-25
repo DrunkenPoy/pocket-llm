@@ -1,8 +1,8 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import net from 'node:net';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, extname } from 'node:path';
 import { openStore } from './lib/db.mjs';
 import { createOllama } from './lib/ollama.mjs';
@@ -17,7 +17,6 @@ const VENDOR = {
   '/vendor/marked.js': 'node_modules/marked/lib/marked.umd.js',
   '/vendor/purify.js': 'node_modules/dompurify/dist/purify.min.js',
 };
-const PREFERRED = ['inkling-2-mini:26b-a5b-nvfp4'];
 const MAX_BODY = 40 * 1024 * 1024;
 const PREVIEW_CHARS = 20000; // 읽은 내용 보기에서 한 번에 보여 주는 글자 수
 const IMAGE_TYPES = ['image/jpeg', 'image/png'];
@@ -30,7 +29,8 @@ export function hostAllowed(host) {
   return name === 'localhost' || name === '127.0.0.1' || name.endsWith('.ts.net');
 }
 
-export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = readMemory, slowMs, extract = extractFiles }) {
+// defaultModel: 처음 여는 기기에서 골라 둘 모델(DEFAULT_MODEL). 없거나 설치되어 있지 않으면 Ollama가 알려 주는 첫 모델을 쓴다.
+export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = readMemory, slowMs, extract = extractFiles, defaultModel = process.env.DEFAULT_MODEL }) {
   const store = openStore(dbPath);
   const ollama = createOllama(ollamaUrl);
   const jobs = createJobs({ store, ollama, search, memory, slowMs });
@@ -110,7 +110,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
   const routes = [
     ['GET', /^\/api\/state$/, async () => {
       const [models, loaded, mem] = await Promise.all([ollama.models(), ollama.loaded(), memory()]);
-      const def = PREFERRED.find((p) => models.some((m) => m.name === p)) ?? models[0]?.name ?? null;
+      const def = (models.find((m) => m.name === defaultModel || m.name === `${defaultModel}:latest`) ?? models[0])?.name ?? null;
       // needs: 올렸을 때 쓸 메모리(어림), fit: 지금 여유 메모리에 들어가는지
       // attach: 첨부 파일에 쓸 수 있는 토큰 수와, 그 한도가 문맥(context) 때문인지 메모리(memory) 때문인지
       return { models: models.map((m) => ({ ...m, needs: neededFor(m.size), fit: modelFit(m, mem, loaded), attach: attachBudget(m, mem, loaded, false) })), loaded, memory: mem, defaultModel: def };
@@ -261,13 +261,15 @@ export async function waitForPort(port, { interval = 10000, log = console.log } 
   }
 }
 
-if (import.meta.main) {
+// 이 파일을 직접 실행했을 때만 서버를 띄운다. import.meta.main은 Node 22.18부터 있어서, 그보다 옛 버전에서는 경로를 비교한다.
+const isMain = import.meta.main ?? (!!process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href);
+if (isMain) {
   const port = Number(process.env.PORT ?? 8787);
-  // 코드와 데이터가 외장하드에 있다. 드라이브가 빠지면 종료해서, 다시 연결됐을 때 새로 시작되게 한다(scripts/service.sh).
+  // 코드와 데이터를 외장 드라이브에 둘 수 있다. 드라이브가 빠지면 종료해서, 다시 연결됐을 때 새로 시작되게 한다(scripts/service.sh).
   // 파일을 여는 방식으로 확인하지 않는다: macOS의 접근 허용 확인에 걸리면 서버 전체가 멈출 수 있다.
   setInterval(() => {
     if (existsSync(join(ROOT, 'server.mjs'))) return;
-    console.error(`${new Date().toISOString()} 외장하드 연결이 끊겨 서버를 종료합니다.`);
+    console.error(`${new Date().toISOString()} 서버 파일이 보이지 않아(드라이브 연결이 끊겼을 수 있습니다) 서버를 종료합니다.`);
     process.exit(1);
   }, 10000);
   await waitForPort(port);

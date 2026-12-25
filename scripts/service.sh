@@ -8,6 +8,8 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/pocketllm.log"
 DOMAIN="gui/$(id -u)"
 PORT="${PORT:-8787}"
+# plist(XML)에 넣을 글자를 안전하게 바꾼다. 폴더 이름에 &나 <가 있어도 깨지지 않게 한다.
+xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 
 stop() {
   launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || return 0
@@ -24,9 +26,17 @@ dialog_waiting() {
 
 case "${1:-}" in
 install)
-  NODE="$(command -v node)"
+  NODE="$(command -v node)" || { echo "node를 찾을 수 없습니다. Node.js 22.13 이상을 먼저 설치하세요."; exit 1; }
+  "$NODE" -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 13) ? 0 : 1)' || { echo "Node.js 22.13 이상이 필요합니다(지금: $("$NODE" --version))."; exit 1; }
+  [ -d "$ROOT/node_modules" ] || { echo "먼저 이 폴더에서 npm install 을 실행하세요: $ROOT"; exit 1; }
+  # 설치할 때 준 설정(DEFAULT_MODEL, OLLAMA_URL, DB_PATH)은 자동 실행에도 그대로 쓴다.
+  ENVS="<key>PORT</key><string>$PORT</string>"
+  for k in DEFAULT_MODEL OLLAMA_URL DB_PATH; do
+    v=$(eval "printf '%s' \"\${$k:-}\"")
+    [ -z "$v" ] || ENVS="$ENVS<key>$k</key><string>$(xml "$v")</string>"
+  done
   stop
-  # 외장하드가 아직 연결되지 않았으면 조용히 기다렸다가 시작한다.
+  # 코드가 외장 드라이브에 있고 아직 연결되지 않았으면 조용히 기다렸다가 시작한다.
   cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -38,15 +48,15 @@ install)
     <string>/bin/sh</string>
     <string>-c</string>
     <string>until [ -f "\$0" ]; do sleep 10; done; exec "\$1" "\$0"</string>
-    <string>$ROOT/server.mjs</string>
-    <string>$NODE</string>
+    <string>$(xml "$ROOT/server.mjs")</string>
+    <string>$(xml "$NODE")</string>
   </array>
-  <key>EnvironmentVariables</key><dict><key>PORT</key><string>$PORT</string></dict>
+  <key>EnvironmentVariables</key><dict>$ENVS</dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>15</integer>
-  <key>StandardOutPath</key><string>$LOG</string>
-  <key>StandardErrorPath</key><string>$LOG</string>
+  <key>StandardOutPath</key><string>$(xml "$LOG")</string>
+  <key>StandardErrorPath</key><string>$(xml "$LOG")</string>
 </dict>
 </plist>
 EOF

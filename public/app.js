@@ -21,7 +21,10 @@ async function api(path, { method = 'GET', body } = {}) {
   if (!res.ok) throw Object.assign(new Error(down ? '맥의 포켓LLM 서버가 꺼져 있습니다. 맥에 외장하드가 연결되어 있는지 확인하세요.' : data.error ?? `서버 오류 (${res.status})`), { status: res.status });
   return data;
 }
-function notice(msg) { $('notice').textContent = msg ?? ''; $('notice').hidden = !msg; }
+const NO_MODELS = 'Ollama에 대화용 모델이 없습니다. 서버가 도는 컴퓨터의 터미널에서 "ollama pull 모델이름"으로 받은 뒤 이 화면을 다시 열어 주세요.';
+// 다른 알릴 것이 없는 동안에는, 모델이 하나도 없다는 안내를 계속 보여 준다.
+let noModels = false;
+function notice(msg) { msg ||= noModels ? NO_MODELS : ''; $('notice').textContent = msg; $('notice').hidden = !msg; }
 // 연결이 안 되는 경우는 따로 안내한다(Tailscale 열기, 자동으로 다시 연결).
 const report = (e) => { if (e.offline) offline(true); else notice(e.message); };
 const attempt = (fn) => async (...a) => { try { const r = await fn(...a); notice(); return r; } catch (e) { report(e); } };
@@ -57,6 +60,9 @@ function pickModel(name, think) {
 async function refreshState() {
   const st = await api('/state');
   S.models = st.models; S.loaded = st.loaded; S.memory = st.memory;
+  // 처음 설치한 사람은 모델이 하나도 없을 수 있다. 받는 방법을 알려 주고, 받으면 안내를 내린다.
+  const had = noModels; noModels = !S.models.length;
+  if (noModels || had) notice();
   if (!curModel()) {
     const saved = store.get('model');
     pickModel(S.models.some((m) => m.name === saved) ? saved : st.defaultModel);

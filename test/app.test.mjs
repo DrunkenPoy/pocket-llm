@@ -56,7 +56,7 @@ async function fakeOllama() {
 
 async function setup(t, opts = {}) {
   const ollama = await fakeOllama();
-  const app = createApp({ dbPath: ':memory:', ollamaUrl: ollama.url, search: opts.search ?? (async () => []), memory: opts.memory ?? (async () => ({ total: 32e9, available: 32e9 })), slowMs: opts.slowMs, extract: opts.extract });
+  const app = createApp({ dbPath: ':memory:', ollamaUrl: ollama.url, search: opts.search ?? (async () => []), memory: opts.memory ?? (async () => ({ total: 32e9, available: 32e9 })), slowMs: opts.slowMs, extract: opts.extract, defaultModel: opts.defaultModel ?? '' });
   const port = await listen(app.server);
   t.after(() => { app.server.closeAllConnections(); app.server.close(); ollama.close(); });
   const base = `http://127.0.0.1:${port}`;
@@ -96,6 +96,29 @@ test('모델 목록: 대화용 모델만, 생각 기본값은 빠른 쪽', async
   assert.deepEqual(body.models.map((m) => [m.name, m.defaultThink]), [['muse:30b', 'low'], ['ink:26b', 'low'], ['plain:1b', null]]);
   assert.deepEqual(body.models[1].thinkValues, [false, 'low', 'high']);
   assert.equal((await api('/chat', 'POST', { text: 'x', model: 'nope' })).status, 400);
+});
+
+test('다른 사람의 환경: 옛 버전의 Ollama, 모델이 하나도 없을 때, 기본 모델 설정', async (t) => {
+  const { ollama, api, done } = await setup(t, { defaultModel: 'plain' });
+  assert.equal((await api('/state')).body.defaultModel, 'muse:30b', '정한 모델이 없으면 첫 모델');
+  // 옛 버전의 Ollama는 모델이 할 수 있는 일(capabilities)을 알려 주지 않는다. 임베딩 모델만 빼고 대화용으로 본다.
+  ollama.models['old:7b'] = { details: { family: 'llama' } };
+  ollama.models['nomic-embed-text:latest'] = { details: { family: 'nomic-bert' } };
+  ollama.models['plain:latest'] = { capabilities: ['completion'] };
+  const { body } = await api('/state');
+  assert.deepEqual(body.models.map((m) => m.name), ['muse:30b', 'ink:26b', 'plain:1b', 'old:7b', 'plain:latest']);
+  const old = body.models.find((m) => m.name === 'old:7b');
+  assert.deepEqual([old.vision, old.tools, old.thinkValues, old.defaultThink], [false, false, [], null]);
+  assert.equal(body.defaultModel, 'plain:latest', 'DEFAULT_MODEL은 :latest를 생략해도 된다');
+  ollama.script.push([{ content: '옛 버전에서도 답한다' }]);
+  const r = await api('/chat', 'POST', { text: '안녕', model: 'old:7b' });
+  assert.equal((await done(r.body.conversation.id)).messages[1].content, '옛 버전에서도 답한다');
+
+  // 모델이 하나도 없어도 오류가 아니다. 화면이 받는 방법을 안내한다.
+  for (const k of Object.keys(ollama.models)) delete ollama.models[k];
+  const none = await api('/state');
+  assert.deepEqual([none.status, none.body.models, none.body.defaultModel], [200, [], null]);
+  assert.equal((await api('/chat', 'POST', { text: 'x', model: 'muse:30b' })).status, 400);
 });
 
 test('모델은 한 번에 하나만: 다른 모델을 먼저 내린다', async (t) => {

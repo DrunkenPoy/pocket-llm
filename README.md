@@ -1,6 +1,6 @@
 # 포켓LLM
 
-맥에서 도는 로컬 LLM(Ollama)을 휴대폰과 PC에서 채팅 앱처럼 쓰는 개인용 웹앱입니다.
+맥에서 도는 로컬 LLM(Ollama)을 휴대폰과 PC에서 채팅 앱처럼 쓰는 웹앱입니다. 각자 자기 맥에 설치해서 자기 기기끼리만 씁니다.
 
 - Node 서버 하나(`server.mjs`)가 화면과 API를 함께 제공합니다. 빌드 단계가 없습니다.
 - 서버는 이 맥 안(127.0.0.1)에서만 듣습니다. 다른 기기에서는 Tailscale로 내 기기끼리만 연결해서 씁니다.
@@ -20,17 +20,25 @@
 
 ## 필요한 것
 
-- macOS (Apple Silicon 맥에서 만들고 씁니다)
-- Node.js 24 이상
-- [Ollama](https://ollama.com)와 모델 하나 이상
-- 다른 기기에서 쓰려면 Tailscale 계정
+- 맥 (macOS). 서버와 모델이 이 맥에서 돕니다.
+- [Node.js](https://nodejs.org) 22.13 이상
+- [Ollama](https://ollama.com)와 대화용 모델 하나 이상. Ollama는 최신 버전을 권합니다(옛 버전에서는 사진, 웹 검색, 생각 조절이 꺼집니다).
+- 휴대폰이나 다른 PC에서 쓰려면 [Tailscale](https://tailscale.com) 계정(개인용은 무료)
 
-## 실행
+확인한 환경과 아직 확인하지 못한 환경은 아래 "확인한 환경"에 있습니다.
+
+## 시작하기
 
 ```sh
+# 1. 모델이 없다면 하나 받습니다(이름은 ollama.com/library 에서 고릅니다)
+ollama pull 모델이름
+
+# 2. 이 저장소를 내려받은 폴더에서
 npm install
 npm start          # http://localhost:8787
 ```
+
+브라우저에서 `http://localhost:8787`을 열면 됩니다. 설치한 모델은 화면 위쪽의 모델 이름을 눌러 고릅니다.
 
 환경 변수로 바꿀 수 있는 것:
 
@@ -39,11 +47,13 @@ npm start          # http://localhost:8787
 | `PORT` | `8787` | 서버 포트 |
 | `DB_PATH` | `data/pocket.db` | 대화를 저장하는 파일 |
 | `OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama 주소 |
+| `DEFAULT_MODEL` | Ollama가 알려 주는 첫 모델 | 처음 여는 기기에서 골라 둘 모델(예: `gemma3:12b`) |
 
 ### 맥을 켜면 자동으로 실행
 
 ```sh
 sh scripts/service.sh install     # LaunchAgent 등록, 꺼지면 다시 켬
+DEFAULT_MODEL=모델이름 sh scripts/service.sh install   # 설정을 함께 주면 자동 실행에도 그대로 씁니다
 sh scripts/service.sh status
 sh scripts/service.sh restart     # 서버 쪽 코드를 고친 뒤
 sh scripts/service.sh uninstall
@@ -58,7 +68,7 @@ sh scripts/service.sh uninstall
 Tailscale로 내 기기끼리만 연결합니다. 이 앱 전용 Tailscale을 관리자 암호 없이 따로 띄우는 스크립트가 들어 있습니다.
 
 ```sh
-brew install tailscale
+brew install tailscale                              # Homebrew가 없으면 https://brew.sh
 sh scripts/tailnet.sh install                       # tailscaled를 사용자 권한으로 실행
 sh scripts/tailnet.sh ts up --hostname=pocket-llm   # 나오는 주소를 열어 로그인
 sh scripts/tailnet.sh ts serve --bg 8787            # 테일넷 안에서 HTTPS로 넘겨줌
@@ -68,6 +78,8 @@ sh scripts/tailnet.sh status                        # 상태 확인
 
 - **휴대폰**: Tailscale 앱을 설치해 같은 계정으로 로그인하고, 위 주소를 열어 홈 화면에 추가합니다.
 - **윈도우 PC**: Tailscale을 설치해 같은 계정으로 로그인하고, Edge나 Chrome에서 주소를 엽니다. 왼쪽 메뉴의 "이 기기에 앱으로 설치"로 앱처럼 쓸 수 있습니다. 서버와 모델은 맥에서 돌고, PC는 화면만 엽니다.
+
+이미 Tailscale 앱을 맥에 설치해 쓰고 있다면 위 스크립트 없이 그 Tailscale로 `tailscale serve --bg 8787`만 실행해도 됩니다.
 
 서버 포트를 바꿨다면 `PORT=9000 sh scripts/tailnet.sh install`처럼 같은 값을 줍니다(아래 "보안"의 포트 제한이 이 값을 씁니다).
 
@@ -102,6 +114,24 @@ sh scripts/tailnet.sh status                        # 상태 확인
 - 예상하지 못한 오류는 내용을 응답에 싣지 않고 서버 로그에만 남깁니다.
 - 첨부 파일과 검색 결과는 참고 자료로만 다루고 그 안의 지시는 따르지 않도록 모델에 일러 두지만, 모델이 항상 지킨다는 보장은 없습니다. 모델이 쓸 수 있는 도구는 웹 검색 하나뿐입니다.
 
+## 잘 안 될 때
+
+| 보이는 것 | 할 일 |
+| --- | --- |
+| "Ollama에 연결할 수 없습니다" | 맥에서 Ollama 앱을 켭니다. 다른 주소에서 돌린다면 `OLLAMA_URL`을 줍니다. |
+| "Ollama에 대화용 모델이 없습니다" | 맥의 터미널에서 `ollama pull 모델이름`으로 받고 화면을 다시 엽니다. |
+| `npm install`이 "Unsupported engine"으로 멈춤 | Node.js가 22.13보다 옛 버전입니다. 새 버전을 설치합니다. |
+| 답이 몇 분씩 안 나옴 | 메모리가 모자랄 때 그렇습니다. 모델 고르는 창에서 "메모리 부족"이나 "메모리 빠듯함" 표시가 없는 작은 모델을 고릅니다. |
+| 휴대폰에서 "맥에 연결할 수 없습니다" | 휴대폰의 Tailscale을 켭니다. 맥이 잠들어 있으면 깨웁니다. |
+| 자동 실행을 등록했는데 서버가 안 뜸 | `sh scripts/service.sh status`와 로그(`~/Library/Logs/pocketllm.log`)를 봅니다. 코드가 외장 드라이브에 있으면 맥 화면에 접근 허용 창이 떠 있는지 확인합니다. |
+
+## 확인한 환경
+
+- 서버: Apple Silicon 맥(macOS)에서 만들고 씁니다. Node.js 22.13, 22.24, 24.24, 26.13에서 테스트 통과와 서버 실행을 확인했습니다.
+- 인텔 맥: Homebrew 경로가 다른 것은 스크립트가 알아서 찾지만, 실제 인텔 맥에서 돌려 보지는 못했습니다.
+- 윈도우와 리눅스에서 서버를 돌리는 것은 확인하지 못했습니다. 자동 실행(`service.sh`)과 Tailscale 스크립트(`tailnet.sh`)는 macOS 전용이고, 여유 메모리 안내는 macOS에서만 나옵니다.
+- 화면: 휴대폰 크기와 윈도우 흉내를 낸 데스크톱 브라우저로 시험했습니다. 실제 아이폰, 안드로이드 폰, 윈도우 PC에서의 동작은 아직 다 확인하지 못했습니다.
+
 ## 테스트
 
 ```sh
@@ -132,5 +162,4 @@ test/app.test.mjs       테스트
 
 - 큰 모델은 한 번에 하나만 올립니다. 다른 모델로 바꾸면 먼저 올라가 있던 모델을 내립니다.
 - Ollama는 메모리가 모자라도 모델을 올리려고 하므로, 여유 메모리가 적을 때 큰 모델을 고르면 답이 몇 분씩 늦어질 수 있습니다. 모델 고르는 창의 메모리 표시를 참고하세요.
-- 여유 메모리 읽기와 자동 실행 스크립트는 macOS 전용입니다.
-- 실제 아이폰, 안드로이드 폰, 윈도우 PC에서의 동작은 아직 다 확인하지 못했습니다(휴대폰 크기와 윈도우 흉내를 낸 데스크톱 브라우저로 시험).
+- 메모리 안내의 기준은 32GB 맥 한 대에서 잰 값입니다. 다른 맥에서는 "메모리 빠듯함"과 "메모리 부족" 표시의 기준이 조금 안 맞을 수 있습니다.
