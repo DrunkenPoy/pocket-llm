@@ -3,11 +3,21 @@ const CACHE = 'pocket-v1';
 const SHELL = ['/', '/style.css', '/app.js', '/vendor/marked.js', '/vendor/purify.js', '/icon-192.png', '/manifest.webmanifest'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
+let deadUntil = 0; // 방금 응답이 없었다면, 잠시 동안은 기다리지 않고 저장해 둔 화면을 바로 준다
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;
-  e.respondWith(fetch(e.request).then((r) => {
-    if (r.ok) { const copy = r.clone(); e.waitUntil(caches.open(CACHE).then((c) => c.put(e.request, copy))); }
-    return r;
-  }).catch(async () => (await caches.match(e.request)) ?? Response.error()));
+  e.respondWith((async () => {
+    const cached = await caches.match(e.request);
+    const fresh = fetch(e.request).then((r) => {
+      deadUntil = 0;
+      if (r.ok) { const copy = r.clone(); e.waitUntil(caches.open(CACHE).then((c) => c.put(e.request, copy))); }
+      return r;
+    });
+    if (!cached) return fresh;
+    if (Date.now() < deadUntil) { fresh.catch(() => {}); return cached; }
+    // 새 화면을 먼저 받아 보되, Tailscale이 꺼져 있으면 응답 없이 오래 기다리게 되므로 잠깐만 기다리고 저장해 둔 화면을 보여 준다.
+    const late = new Promise((_, reject) => setTimeout(reject, 2500));
+    try { return await Promise.race([fresh, late]); } catch { deadUntil = Date.now() + 15000; fresh.catch(() => {}); return cached; }
+  })());
 });

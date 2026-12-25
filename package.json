@@ -11,7 +11,10 @@
     "node": ">=24"
   },
   "dependencies": {
+    "cfb": "^1.2.2",
     "dompurify": "^3.5.2",
-    "marked": "^18.4.4"
+    "fflate": "^0.8.4",
+    "marked": "^18.4.4",
+    "pdfjs-dist": "^6.5.438"
   }
 }

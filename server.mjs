@@ -8,6 +8,8 @@ import { openStore } from './lib/db.mjs';
 import { createOllama } from './lib/ollama.mjs';
 import { createJobs } from './lib/jobs.mjs';
 import { webSearch } from './lib/search.mjs';
+import { readMemory, modelFit, neededFor } from './lib/memory.mjs';
+import { extractFiles, estTokens, attachBudget, planFiles, MAX_FILES, MAX_FILE_BYTES } from './lib/files.mjs';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
@@ -16,7 +18,8 @@ const VENDOR = {
   '/vendor/purify.js': 'node_modules/dompurify/dist/purify.min.js',
 };
 const PREFERRED = ['inkling-2-mini:26b-a5b-nvfp4'];
-const MAX_BODY = 30 * 1024 * 1024;
+const MAX_BODY = 40 * 1024 * 1024;
+const PREVIEW_CHARS = 20000; // 읽은 내용 보기에서 한 번에 보여 주는 글자 수
 const IMAGE_TYPES = ['image/jpeg', 'image/png'];
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -27,10 +30,10 @@ export function hostAllowed(host) {
   return name === 'localhost' || name === '127.0.0.1' || name.endsWith('.ts.net');
 }
 
-export function createApp({ dbPath, ollamaUrl, search = webSearch }) {
+export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = readMemory, slowMs, extract = extractFiles }) {
   const store = openStore(dbPath);
   const ollama = createOllama(ollamaUrl);
-  const jobs = createJobs({ store, ollama, search });
+  const jobs = createJobs({ store, ollama, search, memory, slowMs });
 
   async function body(req) {
     if (!/^application\/json/.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'JSON 형식이 필요합니다.');
@@ -61,6 +64,43 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch }) {
     });
   }
 
+  // 첨부 파일(사진이 아닌 것). 내용은 서버에서 글자로 바꿔 저장한다.
+  function parseFiles(list = []) {
+    if (!Array.isArray(list) || list.length > MAX_FILES) throw new HttpError(400, `파일은 한 번에 ${MAX_FILES}개까지 보낼 수 있습니다.`);
+    return list.map((f) => {
+      if (typeof f?.name !== 'string' || !f.name.trim() || typeof f.data !== 'string') throw new HttpError(400, '잘못된 첨부 파일입니다.');
+      const data = Buffer.from(f.data, 'base64');
+      const name = f.name.trim().replace(/[\u0000-\u001f]/g, ' ').slice(-120);
+      if (data.length > MAX_FILE_BYTES) throw new HttpError(400, `"${name}": 파일이 너무 큽니다. 한 파일은 20MB까지 보낼 수 있습니다.`);
+      return { name, data };
+    });
+  }
+  async function readFiles(uploads) {
+    if (!uploads.length) return [];
+    let results;
+    try { results = await extract(uploads.map(({ name, data }) => ({ name, data }))); }
+    catch (e) { console.error('[files]', e); throw new HttpError(400, e.message); }
+    return results.map((r, i) => {
+      const { name, data } = uploads[i];
+      if (!r.ok) { if (r.detail) console.error('[files]', name, r.detail); throw new HttpError(400, `"${name}": ${r.error}`); }
+      return { name, size: data.length, kind: r.kind, detail: r.detail, chars: r.chars, text: r.text, tokens: estTokens(r.text) };
+    });
+  }
+  // 첨부 파일에 쓸 수 있는 분량을 정한다. 지금 묻는 파일(tokens)이 메모리 때문에 다 들어가지 못하면, 일부만 읽히지 않고 보내기 전에 막는다.
+  // 긴 입력은 메모리를 더 쓰는데, 모자란 채로 시작하면 맥 전체가 느려진다(lib/files.mjs 참고).
+  async function attachRoom(s, tokens) {
+    const [mem, loaded] = await Promise.all([memory(), ollama.loaded()]);
+    const budget = attachBudget(s.model, mem, loaded, s.webSearch);
+    if (budget.by === 'memory' && tokens > budget.tokens) {
+      const alt = (await ollama.models()).filter((m) => m.size < s.model.size).sort((a, b) => a.size - b.size)
+        .find((m) => { const b = attachBudget(m, mem, loaded, s.webSearch); return b.by === 'context' || b.tokens >= tokens; });
+      const short = (n) => n.replace(/:latest$/, '');
+      throw new HttpError(400, `지금 여유 메모리로는 ${short(s.model.name)} 모델이 이만한 분량의 파일을 읽을 수 없습니다. `
+        + (alt ? `모델을 ${short(alt.name)}(으)로 바꿔서 다시 보내 보세요.` : '다른 앱을 닫아 메모리를 비우거나 더 짧은 파일로 보내 보세요.'));
+    }
+    return budget.tokens;
+  }
+
   function begin(conv, s) {
     const message = store.addMessage({ conversationId: conv.id, role: 'assistant', model: s.model.name, status: 'streaming' });
     jobs.start({ conversationId: conv.id, message, ...s });
@@ -69,9 +109,11 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch }) {
 
   const routes = [
     ['GET', /^\/api\/state$/, async () => {
-      const [models, loaded] = await Promise.all([ollama.models(), ollama.loaded()]);
+      const [models, loaded, mem] = await Promise.all([ollama.models(), ollama.loaded(), memory()]);
       const def = PREFERRED.find((p) => models.some((m) => m.name === p)) ?? models[0]?.name ?? null;
-      return { models, loaded, defaultModel: def };
+      // needs: 올렸을 때 쓸 메모리(어림), fit: 지금 여유 메모리에 들어가는지
+      // attach: 첨부 파일에 쓸 수 있는 토큰 수와, 그 한도가 문맥(context) 때문인지 메모리(memory) 때문인지
+      return { models: models.map((m) => ({ ...m, needs: neededFor(m.size), fit: modelFit(m, mem, loaded), attach: attachBudget(m, mem, loaded, false) })), loaded, memory: mem, defaultModel: def };
     }],
     ['GET', /^\/api\/conversations$/, async () => {
       const active = new Set(jobs.activeIds());
@@ -94,26 +136,42 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch }) {
       const b = await body(req);
       const text = String(b.text ?? '').trim();
       const images = parseImages(b.images);
-      if (!text && !images.length) throw new HttpError(400, '메시지를 입력하세요.');
-      let conv = b.conversationId ? need(b.conversationId) : null;
-      const s = await settings(b, conv);
+      const uploads = parseFiles(b.files);
+      if (!text && !images.length && !uploads.length) throw new HttpError(400, '메시지를 입력하세요.');
+      const s = await settings(b, b.conversationId ? need(b.conversationId) : null);
       if (images.length && !s.model.vision) throw new HttpError(400, '이 모델은 사진을 볼 수 없습니다.');
+      const files = await readFiles(uploads);
+      const room = await attachRoom(s, files.reduce((sum, f) => sum + f.tokens, 0));
+      // 파일을 읽는 동안 대화가 지워졌거나 다른 답변이 시작됐을 수 있으므로 여기서 다시 확인한다.
+      let conv = b.conversationId ? need(b.conversationId) : null;
       if (conv && jobs.isActive(conv.id)) throw new HttpError(409, '이 대화에서 아직 답변을 만들고 있습니다.');
       const saved = { model: s.model.name, think: s.think, webSearch: s.webSearch };
       conv = conv ? store.updateConversation(conv.id, saved, { touch: true })
-        : store.createConversation({ title: text.replace(/\s+/g, ' ').slice(0, 40) || '사진 대화', ...saved });
-      const user = store.addMessage({ conversationId: conv.id, role: 'user', content: text, images });
-      return { conversation: conv, user, assistant: begin(conv, s) };
+        : store.createConversation({ title: text.replace(/\s+/g, ' ').slice(0, 40) || files[0]?.name.slice(0, 40) || '사진 대화', ...saved });
+      const user = store.addMessage({ conversationId: conv.id, role: 'user', content: text, images, files });
+      planFiles(store, conv.id, room);
+      return { conversation: conv, user: store.getMessage(user.id), assistant: begin(conv, s) };
     }],
     ['POST', /^\/api\/conversations\/([\w-]+)\/regenerate$/, async (req, id) => {
       const conv = need(id), b = await body(req);
       const s = await settings(b, conv);
+      // 모델을 바꿔 다시 만들 수도 있으므로, 질문에 붙은 파일이 새 모델에 들어가는지 다시 본다.
+      const asked = store.listMessages(id).findLast((m) => m.role === 'user');
+      const room = await attachRoom(s, (asked?.files ?? []).reduce((sum, f) => sum + f.tokens, 0));
       if (jobs.isActive(id)) throw new HttpError(409, '이 대화에서 아직 답변을 만들고 있습니다.');
       const last = store.listMessages(id).at(-1);
       if (last?.role === 'assistant') store.deleteMessage(last.id);
       else if (!last) throw new HttpError(400, '다시 만들 답변이 없습니다.');
+      planFiles(store, id, room);
       const c = store.updateConversation(id, { model: s.model.name, think: s.think, webSearch: s.webSearch }, { touch: true });
       return { conversation: c, assistant: begin(c, s) };
+    }],
+    // 첨부 파일에서 읽어 낸 글자를 보여 준다(모델이 무엇을 읽었는지 확인하는 용도).
+    ['GET', /^\/api\/files\/([\w-]+)$/, async (_r, id) => {
+      const f = store.getFile(id);
+      if (!f) throw new HttpError(404, '파일을 찾을 수 없습니다.');
+      const { text, ...meta } = f;
+      return { ...meta, text: text.slice(0, PREVIEW_CHARS), more: text.length > PREVIEW_CHARS };
     }],
     ['POST', /^\/api\/conversations\/([\w-]+)\/stop$/, async (_r, id) => ({ stopped: jobs.stop(id) })],
     ['POST', /^\/api\/models\/unload$/, async (req) => {
