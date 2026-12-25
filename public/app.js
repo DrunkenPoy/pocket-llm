@@ -169,11 +169,87 @@ const showFile = attempt(async (f) => {
   if ($('sheet').open) openSheet(el('h2', { textContent: d.name }), el('p', { className: 'hint', textContent: `${[d.kind, d.detail].filter(Boolean).join(' · ')}. 파일에서 읽어 낸 글자입니다. ${how}` }),
     el('div', { className: 'filetext', textContent: d.text + (d.more ? '\n\n… (이하 줄임)' : ''), tabIndex: 0 }));
 });
+
+/* ---------- 버전 넘기기, 질문 고쳐 보내기 ---------- */
+// 질문을 고쳐 보내거나 답변을 다시 만들어도 예전 것은 남는다. 화살표로 오간다.
+function versionNav(m) {
+  const all = m.versions ?? [], i = all.indexOf(m.id);
+  if (all.length < 2 || i < 0) return null;
+  const arrow = (d, name, label) => { const b = iconBtn(name, label, () => selectVersion(all[i + d])); b.disabled = !all[i + d]; return b; };
+  const count = el('span', { textContent: `${i + 1}/${all.length}` }); count.setAttribute('aria-label', `${all.length}개 가운데 ${i + 1}번째`);
+  return el('span', { className: 'versions' }, arrow(-1, 'prev', '이전 버전'), count, arrow(1, 'next', '다음 버전'));
+}
+const selectVersion = attempt(async (id) => {
+  if (S.live) throw new Error('답변이 끝난 뒤에 다른 버전을 볼 수 있습니다.');
+  const cid = S.conv.id, view = S.view;
+  const c = await api(`/conversations/${cid}/select`, { method: 'POST', body: { messageId: id } });
+  if (view !== S.view || S.conv?.id !== cid) return;
+  S.editing = null; stick = false; show(c); // 보던 자리에 그대로 둔다
+});
+S.editing = null; // 고치는 중인 질문 { id, text }. 화면을 다시 그려도 쓰던 글이 남게 여기에 둔다.
+const fitHeight = (ta) => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
+function startEdit(m) {
+  if (S.live) return notice('답변이 끝난 뒤에 고칠 수 있습니다.');
+  S.editing = { id: m.id, text: m.content };
+  renderAll();
+  // 휴대폰에서 키보드가 올라오려면 누른 그 자리에서 바로 초점을 줘야 한다.
+  const ta = $('messages').querySelector('.editor textarea');
+  if (!ta) return;
+  fitHeight(ta); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  ta.scrollIntoView({ block: 'nearest' });
+  setTimeout(() => { if (document.activeElement === ta) ta.scrollIntoView({ block: 'nearest' }); }, 400); // 키보드가 올라온 뒤에 한 번 더
+}
+function stopEdit() { S.editing = null; renderAll(); }
+const submitEdit = attempt(async (m) => {
+  if (S.live || S.sending || !S.conv || S.editing?.id !== m.id) return;
+  const cid = S.conv.id, view = S.view;
+  S.sending = true; syncControls();
+  try {
+    await api(`/conversations/${cid}/edit`, { method: 'POST', body: { messageId: m.id, text: S.editing.text, model: S.model, think: S.think, webSearch: S.webSearch } });
+    S.editing = null;
+    if (view === S.view && S.conv?.id === cid) { stick = true; await reload(cid); }
+  } finally { S.sending = false; syncControls(); }
+});
+function editor(m) {
+  const ed = S.editing;
+  const ta = el('textarea', { value: ed.text, rows: 1 }); ta.setAttribute('aria-label', '질문 고치기');
+  const empty = () => !ta.value.trim() && !m.images.length && !m.files?.length;
+  const save = el('button', { type: 'button', className: 'btn', textContent: '보내기', disabled: empty() });
+  save.onclick = async () => { save.disabled = true; await submitEdit(m); if (S.editing === ed) save.disabled = empty(); };
+  ta.oninput = () => { ed.text = ta.value; fitHeight(ta); save.disabled = empty(); };
+  ta.onkeydown = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); stopEdit(); }
+    // 키보드가 달린 컴퓨터에서는 Enter로 보낸다(한글을 조합하는 중의 Enter는 빼고).
+    else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && matchMedia('(pointer: fine)').matches) { e.preventDefault(); if (!save.disabled) save.click(); }
+  };
+  requestAnimationFrame(() => fitHeight(ta));
+  return el('div', { className: 'editor' }, ta, el('div', { className: 'row' },
+    el('small', { textContent: '고쳐 보내면 답변을 새로 만듭니다. 예전 질문과 답변은 화살표로 다시 볼 수 있습니다.' }),
+    el('button', { type: 'button', className: 'btn ghost', textContent: '취소', onclick: stopEdit }), save));
+}
+function photoButton(all, i, label) {
+  const b = el('button', { type: 'button', className: 'photo', onclick: () => openViewer(all, i) }, el('img', { src: all[i], alt: '' }));
+  b.setAttribute('aria-label', `${label} ${i + 1} 크게 보기`);
+  return b;
+}
 function userView(m) {
-  return el('div', { className: 'user' },
-    m.images.length ? el('div', { className: 'photos' }, ...m.images.map((id) => el('img', { src: `/api/images/${id}`, alt: '보낸 사진' }))) : null,
-    m.files?.length ? el('div', { className: 'files' }, ...m.files.map(fileChip)) : null,
-    m.content ? el('div', { className: 'text-body', textContent: m.content }) : null);
+  const srcs = m.images.map((id) => `/api/images/${id}`);
+  const photos = srcs.length ? el('div', { className: 'photos' }, ...srcs.map((_, i) => photoButton(srcs, i, '보낸 사진'))) : null;
+  const files = m.files?.length ? el('div', { className: 'files' }, ...m.files.map(fileChip)) : null;
+  if (S.editing?.id === m.id) return el('div', { className: 'user editing' }, photos, files, editor(m));
+  let body = null, more = null;
+  if (m.content) {
+    const long = m.content.length > 1200 || m.content.split('\n').length > 16;
+    body = el('div', { className: 'text-body' + (long ? ' clamp' : ''), textContent: m.content });
+    if (long) {
+      more = el('button', { type: 'button', className: 'more', textContent: '더 보기', onclick: () => { const folded = body.classList.toggle('clamp'); more.textContent = folded ? '더 보기' : '접기'; more.setAttribute('aria-expanded', !folded); } });
+      more.setAttribute('aria-expanded', 'false');
+    }
+  }
+  const foot = el('div', { className: 'foot' }, versionNav(m),
+    m.content ? iconBtn('copy', '보낸 글 복사', (e) => copy(m.content, e.currentTarget)) : null,
+    iconBtn('edit', '고쳐서 다시 보내기', () => startEdit(m)));
+  return el('div', { className: 'user' }, photos, files, body, more, foot);
 }
 function assistantView(m) {
   // 흐른 시간은 매초 바뀌므로 화면 낭독기가 읽지 않게 따로 둔다.
@@ -213,7 +289,7 @@ function assistantView(m) {
       if (m.status === 'stopped') tail.append(el('div', { className: 'stopped', textContent: '답변을 중지했습니다.' }));
       if (m.stats?.truncated) tail.append(el('div', { className: 'stopped', textContent: '길이 한도에 닿아 답변이 끊겼습니다.' }));
       if (running) return;
-      const foot = el('div', { className: 'foot' });
+      const foot = el('div', { className: 'foot' }, versionNav(m));
       if (m.content) foot.append(iconBtn('copy', '답변 복사', (e) => copy(m.content, e.currentTarget)));
       if (S.messages.at(-1)?.id === m.id) foot.append(iconBtn('redo', '답변 다시 만들기', regenerate));
       foot.append(el('span', { textContent: [shortName(m.model ?? ''), m.stats?.tokensPerSec && `초당 ${m.stats.tokensPerSec}토큰`].filter(Boolean).join(', ') }));
@@ -306,11 +382,11 @@ const openConv = attempt(async (id) => {
   const view = ++S.view;
   const c = await api(`/conversations/${id}`);
   if (view !== S.view) return;
-  stick = true; show(c); $('drawer').close();
+  S.editing = null; stick = true; show(c); $('drawer').close();
 });
 function newChat() {
   S.view++; detach();
-  S.conv = null; S.messages = []; S.webSearch = false; // 웹 검색은 새 대화마다 꺼진 상태로 시작
+  S.editing = null; S.conv = null; S.messages = []; S.webSearch = false; // 웹 검색은 새 대화마다 꺼진 상태로 시작
   store.set('conv', null);
   const saved = store.get('model');
   if (S.models.some((m) => m.name === saved)) pickModel(saved);
@@ -425,9 +501,108 @@ function drawThumbs() {
   $('thumbs').hidden = !S.photos.length && !S.files.length;
   const remove = (list, i) => () => { list.splice(i, 1); drawThumbs(); syncControls(); };
   $('thumbs').replaceChildren(
-    ...S.photos.map((p, i) => { const b = el('button', { type: 'button', onclick: remove(S.photos, i) }, el('img', { src: p.src, alt: '' })); b.setAttribute('aria-label', `사진 ${i + 1} 빼기`); return b; }),
+    ...S.photos.map((p, i) => {
+      const view = el('button', { type: 'button', className: 'view', onclick: () => openViewer(S.photos.map((x) => x.src), i) }, el('img', { src: p.src, alt: '' })); view.setAttribute('aria-label', `붙인 사진 ${i + 1} 크게 보기`);
+      const x = el('button', { type: 'button', className: 'x', textContent: '×', onclick: remove(S.photos, i) }); x.setAttribute('aria-label', `사진 ${i + 1} 빼기`);
+      return el('div', { className: 'thumb' }, view, x);
+    }),
     ...S.files.map((f, i) => { const b = el('button', { type: 'button', className: 'filechip', onclick: remove(S.files, i) }, icon('file'), el('span', {}, el('b', { textContent: f.name }), el('small', { textContent: size(f.size) }))); b.setAttribute('aria-label', `${f.name} 빼기`); return b; }));
 }
+
+/* ---------- 사진 크게 보기 ---------- */
+// 사진을 누르면 화면 가득 보여 준다. 두 손가락으로 벌리거나, 빠르게 두 번 누르거나, 마우스 휠로 확대한다.
+// 확대하지 않았을 때 옆으로 밀면 다음 사진, 아래로 밀면 닫힌다. 휴대폰의 뒤로 가기와 Esc로도 닫힌다(dialog가 처리한다).
+const viewer = $('viewer'), stage = $('viewStage'), vimg = $('viewImg');
+const V = { list: [], i: 0, s: 1, x: 0, y: 0, pts: new Map(), drag: null, pinch: null, tap: null };
+function place(smooth = false) {
+  vimg.classList.toggle('smooth', smooth);
+  vimg.style.transform = `translate(${V.x}px, ${V.y}px) scale(${V.s})`;
+  stage.dataset.zoom = V.s.toFixed(2);
+}
+// 확대한 사진이 화면 밖으로 달아나지 않게 한다.
+function bound() {
+  const mx = Math.max(0, (vimg.clientWidth * V.s - stage.clientWidth) / 2), my = Math.max(0, (vimg.clientHeight * V.s - stage.clientHeight) / 2);
+  V.x = Math.min(mx, Math.max(-mx, V.x)); V.y = Math.min(my, Math.max(-my, V.y));
+}
+// (px, py): 확대하는 동안 화면에서 제자리에 있어야 하는 점
+function zoomAt(scale, px, py, smooth = false) {
+  const s = Math.min(5, Math.max(1, scale)), r = stage.getBoundingClientRect();
+  const dx = px - (r.left + r.width / 2), dy = py - (r.top + r.height / 2);
+  V.x = dx - (s / V.s) * (dx - V.x); V.y = dy - (s / V.s) * (dy - V.y); V.s = s;
+  bound(); place(smooth);
+}
+function unzoom(smooth = true) { V.s = 1; V.x = V.y = 0; place(smooth); }
+function showPhoto(i) {
+  V.i = i; unzoom(false);
+  const n = V.list.length;
+  vimg.src = V.list[i]; vimg.alt = n > 1 ? `사진 ${i + 1}` : '사진';
+  $('viewCount').textContent = n > 1 ? `${i + 1}/${n}` : '';
+  $('viewPrev').hidden = i <= 0; $('viewNext').hidden = i >= n - 1;
+}
+function openViewer(list, i = 0) { V.list = list; V.pts.clear(); V.drag = V.pinch = V.tap = null; showPhoto(i); viewer.showModal(); }
+function step(d) { const i = V.i + d; if (i >= 0 && i < V.list.length) showPhoto(i); else unzoom(); }
+stage.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  stage.setPointerCapture(e.pointerId);
+  V.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (V.pts.size === 1) V.drag = { x0: e.clientX, y0: e.clientY, moved: false, axis: null, onPhoto: e.target === vimg };
+  else if (V.pts.size === 2) {
+    const [a, b] = [...V.pts.values()];
+    V.drag = null; V.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: V.s, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+  }
+});
+stage.addEventListener('pointermove', (e) => {
+  const p = V.pts.get(e.pointerId);
+  if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  if (V.pinch && V.pts.size >= 2) {
+    const [a, b] = [...V.pts.values()], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    V.x += mx - V.pinch.mx; V.y += my - V.pinch.my; V.pinch.mx = mx; V.pinch.my = my;
+    return zoomAt(V.pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / V.pinch.d, mx, my);
+  }
+  const g = V.drag;
+  if (!g) return;
+  if (!g.moved && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) < 8) return;
+  g.moved = true;
+  if (V.s > 1) { V.x += dx; V.y += dy; bound(); }
+  else {
+    g.axis ??= Math.abs(e.clientX - g.x0) > Math.abs(e.clientY - g.y0) ? 'x' : 'y';
+    if (g.axis === 'x') V.x = e.clientX - g.x0; else V.y = Math.max(0, e.clientY - g.y0);
+  }
+  place();
+});
+function lift(e) {
+  if (!V.pts.delete(e.pointerId)) return;
+  if (V.pinch) {
+    if (V.pts.size < 2) { V.pinch = null; if (V.s < 1.05) unzoom(); else { bound(); place(true); } }
+    return;
+  }
+  const g = V.drag; V.drag = null;
+  if (!g) return;
+  if (g.moved) {
+    if (V.s > 1) return;
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+    if (g.axis === 'x' && Math.abs(dx) > 56) return step(dx < 0 ? 1 : -1);
+    if (g.axis === 'y' && dy > 90) return viewer.close();
+    return unzoom();
+  }
+  if (e.type === 'pointercancel') return;
+  // 그냥 누른 경우: 사진 밖이면 닫고, 사진을 빠르게 두 번 누르면 확대하거나 되돌린다.
+  if (!g.onPhoto) return viewer.close();
+  const t = V.tap; V.tap = { at: Date.now(), x: e.clientX, y: e.clientY };
+  if (!t || V.tap.at - t.at > 320 || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 32) return;
+  V.tap = null;
+  if (V.s > 1) unzoom(); else zoomAt(2.5, e.clientX, e.clientY, true);
+}
+stage.addEventListener('pointerup', lift);
+stage.addEventListener('pointercancel', lift);
+stage.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(V.s * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)), e.clientX, e.clientY); }, { passive: false });
+viewer.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1); });
+$('viewPrev').onclick = () => step(-1);
+$('viewNext').onclick = () => step(1);
+$('viewClose').onclick = () => viewer.close();
+viewer.addEventListener('close', () => { V.list = []; vimg.removeAttribute('src'); });
 
 /* ---------- 대화 목록 ---------- */
 async function drawList() {

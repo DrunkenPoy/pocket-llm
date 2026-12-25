@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { readMemory } from '../lib/memory.mjs';
 import { createApp, hostAllowed, waitForPort } from '../server.mjs';
 import { openStore } from '../lib/db.mjs';
+import { DatabaseSync } from 'node:sqlite';
 import { parseResults, isPublicAddress, fetchPublic, htmlToText, cleanQuery } from '../lib/search.mjs';
 import { deflateRawSync } from 'node:zlib';
 import { zipSync, strToU8 } from 'fflate';
@@ -61,9 +62,10 @@ async function fakeOllama() {
 
 async function setup(t, opts = {}) {
   const ollama = await fakeOllama();
+  t.after(() => ollama.close());
   const app = createApp({ dbPath: ':memory:', ollamaUrl: ollama.url, search: opts.search ?? (async () => []), memory: opts.memory ?? (async () => ({ total: 32e9, available: 32e9 })), slowMs: opts.slowMs, extract: opts.extract, defaultModel: opts.defaultModel ?? '' });
   const port = await listen(app.server);
-  t.after(() => { app.server.closeAllConnections(); app.server.close(); ollama.close(); });
+  t.after(() => { app.server.closeAllConnections(); app.server.close(); });
   const base = `http://127.0.0.1:${port}`;
   const api = async (path, method = 'GET', body, headers = {}) => {
     const res = await fetch(base + '/api' + path, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body && JSON.stringify(body) });
@@ -807,4 +809,127 @@ test('윈도우용 자동 실행: 서버를 띄워 두고, 꺼지면 다시 띄�
   const text = readFileSync(log, 'utf8');
   assert.match(text, /서버가 꺼졌습니다/);
   assert.equal(text.split(`포켓LLM: http://localhost:${port}`).length - 1, 2, '서버의 출력이 로그에 남는다');
+});
+
+test('질문 고쳐 보내기와 버전 넘기기: 예전 것은 남고, 모델에는 지금 보는 가지만 보낸다', async (t) => {
+  const { ollama, api, done } = await setup(t);
+  const sent = () => ollama.chats.at(-1).messages.slice(1).map((m) => m.content);
+  const texts = (c) => c.messages.map((m) => m.content);
+  ollama.script.push([{ content: '답1' }], [{ content: '답2' }]);
+  const cid = (await api('/chat', 'POST', { text: '질문1', model: 'ink:26b' })).body.conversation.id;
+  await done(cid);
+  await api('/chat', 'POST', { conversationId: cid, text: '질문2' });
+  const first = await done(cid);
+  assert.deepEqual(first.messages.map((m) => m.versions.length), [1, 1, 1, 1]);
+
+  // 첫 질문을 고쳐 보내면 그 자리에서 새 가지가 시작된다
+  ollama.script.push([{ content: '새 답1' }]);
+  const e = await api(`/conversations/${cid}/edit`, 'POST', { messageId: first.messages[0].id, text: ' 고친 질문1 ' });
+  assert.equal(e.status, 200);
+  assert.deepEqual(e.body.assistant.versions, [e.body.assistant.id], '실시간으로 받는 답변에도 버전 정보가 있다');
+  const edited = await done(cid);
+  assert.deepEqual(texts(edited), ['고친 질문1', '새 답1']);
+  assert.deepEqual(edited.messages[0].versions, [first.messages[0].id, edited.messages[0].id]);
+  assert.deepEqual(sent(), ['고친 질문1'], '고치기 전의 질문과 답변은 모델에 보내지 않는다');
+
+  // 예전 버전으로 넘기면 그 아래 대화가 그대로 돌아오고, 거기서 이어 쓸 수 있다
+  const back = await api(`/conversations/${cid}/select`, 'POST', { messageId: first.messages[0].id });
+  assert.deepEqual(texts(back.body), ['질문1', '답1', '질문2', '답2']);
+  ollama.script.push([{ content: '답3' }]);
+  await api('/chat', 'POST', { conversationId: cid, text: '질문3' });
+  await done(cid);
+  assert.deepEqual(sent(), ['질문1', '답1', '질문2', '답2', '질문3']);
+
+  // 다시 만들면 예전 답변이 지워지지 않고 버전으로 남는다
+  ollama.script.push([{ content: '답3 다시' }]);
+  await api(`/conversations/${cid}/regenerate`, 'POST', {});
+  const again = await done(cid);
+  assert.deepEqual(texts(again).slice(-2), ['질문3', '답3 다시']);
+  assert.equal(again.messages.at(-1).versions.length, 2);
+  assert.deepEqual(sent(), ['질문1', '답1', '질문2', '답2', '질문3']);
+  const older = await api(`/conversations/${cid}/select`, 'POST', { messageId: again.messages.at(-1).versions[0] });
+  assert.equal(older.body.messages.at(-1).content, '답3');
+  assert.equal((await api(`/conversations/${cid}`)).body.messages.at(-1).content, '답3', '고른 버전을 기억한다');
+
+  // 아무것도 쓰지 못하고 실패한 답변은 버전으로 쌓이지 않는다
+  ollama.failChat = '모델 오류';
+  await api(`/conversations/${cid}/regenerate`, 'POST', {});
+  const failed = await done(cid);
+  assert.deepEqual([failed.messages.at(-1).status, failed.messages.at(-1).versions.length], ['error', 3]);
+  ollama.failChat = null;
+  ollama.script.push([{ content: '답3 세 번째' }]);
+  await api(`/conversations/${cid}/regenerate`, 'POST', {});
+  const third = await done(cid);
+  assert.deepEqual([third.messages.at(-1).content, third.messages.at(-1).versions.length], ['답3 세 번째', 3]);
+
+  // 고칠 수 없는 것: 답변, 없는 메시지, 다른 대화의 메시지, 빈 글
+  const other = (await api('/chat', 'POST', { text: '다른 대화', model: 'ink:26b' })).body;
+  await done(other.conversation.id);
+  for (const messageId of [third.messages[1].id, 'nope', other.user.id, undefined, { a: 1 }]) {
+    assert.equal((await api(`/conversations/${cid}/edit`, 'POST', { messageId, text: 'x' })).status, 404);
+  }
+  assert.equal((await api(`/conversations/${cid}/edit`, 'POST', { messageId: third.messages[0].id, text: '  ' })).status, 400);
+  assert.equal((await api(`/conversations/${cid}/select`, 'POST', { messageId: other.user.id })).status, 404);
+  assert.deepEqual(texts((await api(`/conversations/${cid}`)).body), texts(third), '거절된 요청은 대화를 건드리지 않는다');
+
+  // 답변을 만드는 동안에는 고치거나 넘길 수 없다
+  ollama.loadDelay = 300;
+  await api('/chat', 'POST', { conversationId: cid, text: '질문4' });
+  assert.equal((await api(`/conversations/${cid}/edit`, 'POST', { messageId: third.messages[0].id, text: 'x' })).status, 409);
+  assert.equal((await api(`/conversations/${cid}/select`, 'POST', { messageId: first.messages[0].id })).status, 409);
+  await done(cid);
+});
+
+test('질문을 고쳐 보내도 붙였던 사진과 파일이 따라간다', async (t) => {
+  const { ollama, api, base, done } = await setup(t, { memory: async () => ({ total: 64e9, available: 64e9 }) });
+  const png = Buffer.from('89504e470d0a1a0a', 'hex').toString('base64');
+  const r = await api('/chat', 'POST', { text: '이게 뭐야', model: 'ink:26b', images: [{ mime: 'image/png', data: png }], files: [{ name: '메모.txt', data: b64('회의는 화요일') }] });
+  const cid = r.body.conversation.id;
+  await done(cid);
+  assert.equal((await api(`/conversations/${cid}/edit`, 'POST', { messageId: r.body.user.id, text: '다시', model: 'plain:1b' })).status, 400, '사진을 못 보는 모델로는 고쳐 보낼 수 없다');
+  const e = await api(`/conversations/${cid}/edit`, 'POST', { messageId: r.body.user.id, text: '' });
+  assert.equal(e.status, 200, '첨부가 있으면 글을 비워도 된다');
+  const c = await done(cid);
+  const [user] = c.messages;
+  assert.deepEqual([user.content, user.images.length, user.files.map((f) => [f.name, f.used])], ['', 1, [['메모.txt', 7]]]);
+  assert.notEqual(user.images[0], r.body.user.images[0]);
+  assert.notEqual(user.files[0].id, r.body.user.files[0].id);
+  const asked = ollama.chats.at(-1).messages[1];
+  assert.deepEqual(asked.images, [png]);
+  assert.equal(asked.content, '<file name="메모.txt" type="텍스트">\n회의는 화요일\n</file>');
+  assert.equal((await fetch(`${base}/api/images/${user.images[0]}`)).status, 200);
+  assert.equal((await api(`/files/${user.files[0].id}`)).body.text, '회의는 화요일');
+});
+
+test('예전에 만든 DB: 한 줄로 이어진 대화를 그대로 읽고, 그 위에서 고쳐 보낼 수 있다', () => {
+  const dir = mkdtempSync(join(os.tmpdir(), 'pocket-old-'));
+  const file = join(dir, 'old.db');
+  try {
+    // 가지 구조가 생기기 전의 표 모양
+    const db = new DatabaseSync(file);
+    db.exec(`
+      CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT NOT NULL, model TEXT NOT NULL, think TEXT NOT NULL, web_search INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      CREATE TABLE messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        role TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', thinking TEXT NOT NULL DEFAULT '', sources TEXT NOT NULL DEFAULT '[]', model TEXT, status TEXT NOT NULL DEFAULT 'done', error TEXT, stats TEXT, created_at INTEGER NOT NULL);
+      INSERT INTO conversations VALUES ('c1', '첫 대화', 'm', '"low"', 0, 1, 2), ('c2', '둘째 대화', 'm', 'false', 1, 3, 4);
+      INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES
+        ('a1', 'c1', 'user', '질문1', 1), ('b1', 'c2', 'user', '다른 질문', 1), ('a2', 'c1', 'assistant', '답1', 2),
+        ('a3', 'c1', 'user', '질문2', 3), ('b2', 'c2', 'assistant', '다른 답', 3), ('a4', 'c1', 'assistant', '답2', 4);
+    `);
+    db.close();
+    let s = openStore(file);
+    assert.deepEqual(s.listMessages('c1').map((m) => [m.id, m.parentId, m.content, m.versions.length]), [['a1', null, '질문1', 1], ['a2', 'a1', '답1', 1], ['a3', 'a2', '질문2', 1], ['a4', 'a3', '답2', 1]]);
+    assert.deepEqual(s.listMessages('c2').map((m) => [m.id, m.parentId]), [['b1', null], ['b2', 'b1']]);
+    assert.deepEqual(s.listConversations().map((c) => [c.id, c.title, c.think, c.webSearch]), [['c2', '둘째 대화', false, true], ['c1', '첫 대화', 'low', false]]);
+    const edited = s.addMessage({ conversationId: 'c1', parentId: 'a2', role: 'user', content: '고친 질문2' });
+    s.setLeaf('c1', edited.id);
+    assert.deepEqual(s.listMessages('c1').map((m) => m.content), ['질문1', '답1', '고친 질문2']);
+    assert.equal(s.createConversation({ title: 't', model: 'm', think: 'low', webSearch: false }).title, 't');
+    s.close();
+    s = openStore(file); // 다시 열어도 한 번 더 옮기지 않는다
+    assert.deepEqual(s.listMessages('c1').map((m) => m.content), ['질문1', '답1', '고친 질문2']);
+    assert.ok(s.selectVersion('c1', 'a3'));
+    assert.deepEqual(s.listMessages('c1').map((m) => m.content), ['질문1', '답1', '질문2', '답2']);
+    s.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -101,8 +101,10 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
     return budget.tokens;
   }
 
-  function begin(conv, s) {
-    const message = store.addMessage({ conversationId: conv.id, role: 'assistant', model: s.model.name, status: 'streaming' });
+  // 답변을 parentId(질문) 아래에 새로 만들고, 그 답변을 지금 보는 가지의 끝으로 삼는다.
+  function begin(conv, s, parentId) {
+    const message = store.addMessage({ conversationId: conv.id, parentId, role: 'assistant', model: s.model.name, status: 'streaming' });
+    store.setLeaf(conv.id, message.id);
     jobs.start({ conversationId: conv.id, message, ...s });
     return store.getMessage(message.id);
   }
@@ -146,11 +148,13 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
       let conv = b.conversationId ? need(b.conversationId) : null;
       if (conv && jobs.isActive(conv.id)) throw new HttpError(409, '이 대화에서 아직 답변을 만들고 있습니다.');
       const saved = { model: s.model.name, think: s.think, webSearch: s.webSearch };
+      const parentId = conv ? store.listMessages(conv.id).at(-1)?.id ?? null : null; // 지금 보고 있는 가지의 끝에 잇는다
       conv = conv ? store.updateConversation(conv.id, saved, { touch: true })
         : store.createConversation({ title: text.replace(/\s+/g, ' ').slice(0, 40) || files[0]?.name.slice(0, 40) || '사진 대화', ...saved });
-      const user = store.addMessage({ conversationId: conv.id, role: 'user', content: text, images, files });
+      const user = store.addMessage({ conversationId: conv.id, parentId, role: 'user', content: text, images, files });
+      store.setLeaf(conv.id, user.id);
       planFiles(store, conv.id, room);
-      return { conversation: conv, user: store.getMessage(user.id), assistant: begin(conv, s) };
+      return { conversation: conv, user: store.getMessage(user.id), assistant: begin(conv, s, user.id) };
     }],
     ['POST', /^\/api\/conversations\/([\w-]+)\/regenerate$/, async (req, id) => {
       const conv = need(id), b = await body(req);
@@ -160,11 +164,43 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
       const room = await attachRoom(s, (asked?.files ?? []).reduce((sum, f) => sum + f.tokens, 0));
       if (jobs.isActive(id)) throw new HttpError(409, '이 대화에서 아직 답변을 만들고 있습니다.');
       const last = store.listMessages(id).at(-1);
-      if (last?.role === 'assistant') store.deleteMessage(last.id);
-      else if (!last) throw new HttpError(400, '다시 만들 답변이 없습니다.');
+      if (!last) throw new HttpError(400, '다시 만들 답변이 없습니다.');
+      // 예전 답변은 지우지 않고 남겨 둔다(화살표로 다시 볼 수 있다). 아무것도 쓰지 못하고 끝난 답변만 지운다.
+      const parentId = last.role === 'assistant' ? last.parentId : last.id;
+      if (last.role === 'assistant' && !last.content.trim() && !last.thinking.trim()) store.deleteMessage(last.id);
+      store.setLeaf(id, parentId);
       planFiles(store, id, room);
       const c = store.updateConversation(id, { model: s.model.name, think: s.think, webSearch: s.webSearch }, { touch: true });
-      return { conversation: c, assistant: begin(c, s) };
+      return { conversation: c, assistant: begin(c, s, parentId) };
+    }],
+    // 보낸 질문을 고쳐서 다시 보낸다. 원래 질문과 그 아래의 대화는 남고, 같은 자리에 새 가지가 생긴다. 사진과 파일은 그대로 따라간다.
+    ['POST', /^\/api\/conversations\/([\w-]+)\/edit$/, async (req, id) => {
+      const conv = need(id), b = await body(req);
+      const text = String(b.text ?? '').trim();
+      const s = await settings(b, conv);
+      const find = () => {
+        const m = typeof b.messageId === 'string' ? store.getMessage(b.messageId) : null;
+        if (m?.conversationId !== id || m.role !== 'user') throw new HttpError(404, '고칠 메시지를 찾을 수 없습니다.');
+        return m;
+      };
+      let old = find();
+      if (!text && !old.images.length && !old.files.length) throw new HttpError(400, '메시지를 입력하세요.');
+      if (old.images.length && !s.model.vision) throw new HttpError(400, '이 모델은 사진을 볼 수 없습니다.');
+      const room = await attachRoom(s, old.files.reduce((sum, f) => sum + f.tokens, 0));
+      need(id); old = find(); // 기다리는 동안 대화가 지워졌을 수 있다
+      if (jobs.isActive(id)) throw new HttpError(409, '이 대화에서 아직 답변을 만들고 있습니다.');
+      const c = store.updateConversation(id, { model: s.model.name, think: s.think, webSearch: s.webSearch }, { touch: true });
+      const user = store.addMessage({ conversationId: id, parentId: old.parentId, role: 'user', content: text, copyFrom: old.id });
+      store.setLeaf(id, user.id);
+      planFiles(store, id, room);
+      return { conversation: c, user: store.getMessage(user.id), assistant: begin(c, s, user.id) };
+    }],
+    // 고치기 전의 질문이나 다시 만들기 전의 답변으로 넘긴다.
+    ['POST', /^\/api\/conversations\/([\w-]+)\/select$/, async (req, id) => {
+      const conv = need(id), b = await body(req);
+      if (jobs.isActive(id)) throw new HttpError(409, '답변을 만드는 동안에는 다른 버전으로 넘길 수 없습니다.');
+      if (typeof b.messageId !== 'string' || !store.selectVersion(id, b.messageId)) throw new HttpError(404, '메시지를 찾을 수 없습니다.');
+      return { ...conv, active: false, messages: store.listMessages(id) };
     }],
     // 첨부 파일에서 읽어 낸 글자를 보여 준다(모델이 무엇을 읽었는지 확인하는 용도).
     ['GET', /^\/api\/files\/([\w-]+)$/, async (_r, id) => {

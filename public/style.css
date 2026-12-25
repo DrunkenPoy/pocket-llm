@@ -43,6 +43,27 @@ main { flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow
 .user .text-body { background: var(--bubble); padding: 9px 15px; border-radius: 20px 20px 6px 20px; white-space: pre-wrap; }
 .photos { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .photos img { width: 132px; height: 132px; object-fit: cover; border-radius: 14px; display: block; }
+.photo { border-radius: 14px; cursor: zoom-in; }
+/* 긴 질문은 접어 두고, 눌러서 편다 */
+.user .text-body.clamp { max-height: 13.2em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 62%, transparent); mask-image: linear-gradient(#000 62%, transparent); }
+.more { color: var(--muted); font-size: 13px; min-height: 32px; padding: 0 6px; text-decoration: underline; text-underline-offset: 3px; }
+.user .foot { margin: -4px -8px 0 0; }
+.user .foot .icon { width: 38px; height: 36px; border-radius: 10px; }
+.user .foot .icon svg { width: 17px; height: 17px; }
+/* 고쳐 보낸 질문, 다시 만든 답변 사이를 오가는 화살표 */
+.versions { display: inline-flex; align-items: center; font-variant-numeric: tabular-nums; }
+.foot .versions, .foot .versions span { margin: 0; }
+.foot .versions .icon { width: 30px; height: 36px; border-radius: 10px; }
+.foot .versions .icon svg { width: 17px; height: 17px; }
+.versions .icon:disabled { opacity: .35; cursor: default; }
+.user.editing { align-self: stretch; max-width: none; align-items: stretch; }
+.user.editing .photos, .user.editing .files { align-self: flex-end; }
+.editor { background: var(--raised); border: 1px solid var(--accent); border-radius: 18px; padding: 4px 8px 8px; }
+/* 고치는 중이라는 표시는 바깥 테두리로 하므로 글상자 자체의 초점 테두리는 뺀다. */
+.editor textarea:focus-visible { outline: none; }
+.editor .row { align-items: center; justify-content: flex-end; margin-top: 4px; }
+.editor small { flex: 1 1 170px; color: var(--muted); font-size: 12.5px; line-height: 1.45; padding: 0 6px; }
+.editor .btn { min-height: 40px; }
 
 .phase { color: var(--muted); font-size: 14px; display: flex; align-items: center; gap: 8px; }
 .phase::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; flex: none; }
@@ -78,7 +99,7 @@ details[open] summary::after { transform: rotate(225deg) translate(-2px, -2px); 
 .table { overflow-x: auto; } .md table { border-collapse: collapse; font-size: 15px; }
 .md th, .md td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); text-align: left; min-width: 72px; vertical-align: top; }
 
-.foot { display: flex; align-items: center; gap: 2px; margin: 4px 0 0 -11px; color: var(--muted); font-size: 13px; }
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 4px 0 0 -11px; color: var(--muted); font-size: 13px; }
 .foot .icon svg { width: 19px; } .foot span { margin-left: 6px; }
 .err { color: var(--bad); font-size: 14px; margin-top: 8px; }
 .stopped { color: var(--muted); font-size: 14px; margin-top: 8px; }
@@ -100,8 +121,11 @@ textarea::placeholder { color: var(--muted); opacity: 1; }
 #sendBtn { margin-left: auto; width: 42px; height: 42px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; flex: none; }
 #sendBtn:disabled { background: var(--bubble); color: var(--muted); }
 #thumbs { display: flex; gap: 8px; padding: 6px 6px 2px; overflow-x: auto; }
-#thumbs button { position: relative; flex: none; } #thumbs img { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; display: block; }
-#thumbs button::after { content: "×"; position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; background: #000b; color: #fff; font-size: 16px; line-height: 21px; }
+#thumbs > * { position: relative; flex: none; } #thumbs img { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; display: block; }
+#thumbs .filechip::after, .thumb .x { content: "×"; position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; background: #000b; color: #fff; font-size: 16px; line-height: 21px; }
+/* 사진은 누르면 크게 보이고, 빼는 단추는 모서리에 따로 있다. 손가락으로 누르기 쉽게 누를 수 있는 자리를 넓힌다. */
+.thumb .view { display: block; border-radius: 12px; cursor: zoom-in; }
+.thumb .x::before { content: ""; position: absolute; inset: -3px -3px -5px -5px; }
 #thumbs .filechip { height: 64px; width: 168px; padding: 0 30px 0 10px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); display: flex; align-items: center; gap: 8px; text-align: left; }
 .filechip svg, .file svg { color: var(--muted); }
 .filechip span, .file span { min-width: 0; display: block; }
@@ -131,6 +155,23 @@ dialog::backdrop { background: #0007; }
 .conv .icon { color: var(--muted); }
 .conv .live { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 .none { color: var(--muted); padding: 12px; }
+
+/* 사진 크게 보기 */
+#viewer { width: 100%; height: 100%; margin: 0; background: #000; color: #fff; overflow: hidden; }
+#viewer::backdrop { background: #000; }
+#viewStage { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; touch-action: none; }
+#viewImg { max-width: 100%; max-height: 100%; object-fit: contain; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; will-change: transform; cursor: zoom-in; }
+#viewImg.smooth { transition: transform .18s ease-out; }
+@media (prefers-reduced-motion: reduce) { #viewImg.smooth { transition: none; } }
+.view-top { position: absolute; top: calc(env(safe-area-inset-top) + 6px); left: 0; right: 0; padding: 0 8px 0 18px; display: flex; align-items: center; justify-content: space-between; pointer-events: none; font-size: 14px; font-variant-numeric: tabular-nums; }
+.view-top button { pointer-events: auto; }
+#viewCount { background: #0009; padding: 3px 11px; border-radius: 14px; }
+#viewCount:empty { visibility: hidden; }
+#viewer .icon { background: #0009; border-radius: 50%; }
+.view-nav { position: absolute; top: calc(50% - 22px); }
+#viewPrev { left: 10px; } #viewNext { right: 10px; }
+/* 휴대폰에서는 옆으로 밀어서 넘긴다 */
+@media (pointer: coarse) { .view-nav { display: none; } }
 
 #sheet { margin: auto auto 0; width: 100%; max-width: 560px; max-height: 82%; border-radius: 22px 22px 0 0; padding: 18px 10px calc(env(safe-area-inset-bottom) + 14px); overflow-y: auto; }
 @media (min-width: 700px) { #sheet { margin: auto; border-radius: 22px; } }

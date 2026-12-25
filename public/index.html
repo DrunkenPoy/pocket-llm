@@ -28,6 +28,10 @@
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 5.5a2 2 0 0 0-2-1.5H6.5A2.5 2.5 0 0 0 4 6.5v7a2 2 0 0 0 1.5 2"/></symbol>
   <symbol id="i-redo" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-4.9M19 4v4h-4"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4.5 19.5 1-4.2L16.2 4.6a2.1 2.1 0 0 1 3 3L8.6 18.4l-4.1 1.1ZM14.4 6.4l3 3"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="m14 7-5 5 5 5"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="m10 7 5 5-5 5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></symbol>
 </svg>
 
@@ -64,6 +68,12 @@
   <div class="drawer-foot"><button class="text" id="installBtn" hidden>이 기기에 앱으로 설치</button><button class="text" id="helpBtn">Tailscale 연결 도움말</button></div>
 </dialog>
 <dialog id="sheet"><div id="sheetBody"></div></dialog>
+<dialog id="viewer" aria-label="사진 크게 보기">
+  <div id="viewStage"><img id="viewImg" alt="" draggable="false"></div>
+  <div class="view-top"><span id="viewCount"></span><button type="button" class="icon" id="viewClose" aria-label="닫기"><svg><use href="#i-close"/></svg></button></div>
+  <button type="button" class="icon view-nav" id="viewPrev" aria-label="이전 사진"><svg><use href="#i-prev"/></svg></button>
+  <button type="button" class="icon view-nav" id="viewNext" aria-label="다음 사진"><svg><use href="#i-next"/></svg></button>
+</dialog>
 
 <script src="/vendor/marked.js"></script>
 <script src="/vendor/purify.js"></script>
