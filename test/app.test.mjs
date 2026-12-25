@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import os from 'node:os';
 import { createApp, hostAllowed, waitForPort } from '../server.mjs';
 import { openStore } from '../lib/db.mjs';
-import { parseResults, isPublicAddress, fetchPublic, htmlToText } from '../lib/search.mjs';
+import { parseResults, isPublicAddress, fetchPublic, htmlToText, cleanQuery } from '../lib/search.mjs';
 import { deflateRawSync } from 'node:zlib';
 import { zipSync, strToU8 } from 'fflate';
 import CFB from 'cfb';
@@ -502,9 +503,23 @@ test('파일 읽기: PDF는 쪽마다, 글꼴이 들어 있지 않은 한글 PDF
   await assert.rejects(read('broken.pdf', Buffer.from('%PDF-1.4\n아무 내용')), /PDF를 열 수 없습니다/);
 });
 
+// 시험용 한글(hwp) 문서를 짠다. 구역(Section)마다 레코드를 이어 붙인 것을 넣는다.
+const wide = (s) => Buffer.from(s, 'utf16le');
+const record = (tag, level, data = Buffer.alloc(0)) => {
+  const long = data.length >= 0xfff, h = Buffer.alloc(long ? 8 : 4); // 4095바이트부터는 크기를 따로 적는다
+  h.writeUInt32LE((tag | level << 10 | (long ? 0xfff : data.length) << 20) >>> 0);
+  if (long) h.writeUInt32LE(data.length, 4);
+  return Buffer.concat([h, data]);
+};
+const hwp = (flags, ...sections) => {
+  const cf = CFB.utils.cfb_new();
+  const head = Buffer.alloc(256); head.write('HWP Document File', 'latin1'); head.writeUInt32LE(0x05000300, 32); head.writeUInt32LE(flags, 36);
+  CFB.utils.cfb_add(cf, '/FileHeader', head);
+  sections.forEach((body, i) => CFB.utils.cfb_add(cf, `/BodyText/Section${i}`, body));
+  return CFB.write(cf, { type: 'buffer' });
+};
+
 test('파일 읽기: 한글(hwp)은 본문과 표를 읽고, 잠긴 문서는 이유를 알린다', async () => {
-  const wide = (s) => Buffer.from(s, 'utf16le');
-  const record = (tag, level, data = Buffer.alloc(0)) => { const h = Buffer.alloc(4); h.writeUInt32LE((tag | level << 10 | data.length << 20) >>> 0); return Buffer.concat([h, data]); };
   const control = (code) => { const b = Buffer.alloc(16); b.writeUInt16LE(code, 0); b.writeUInt16LE(code, 14); return b; };
   const cell = (row, col) => { const b = Buffer.alloc(38); b.writeUInt16LE(1, 0); b.writeUInt16LE(col, 8); b.writeUInt16LE(row, 10); return b; };
   const section = Buffer.concat([
@@ -518,13 +533,6 @@ test('파일 읽기: 한글(hwp)은 본문과 표를 읽고, 잠긴 문서는 �
     record(72, 2, cell(1, 1)), record(66, 2), record(67, 3, wide('끝 칸')),
     record(66, 0), record(67, 1, wide('표 다음 문단')),
   ]);
-  const hwp = (flags, body) => {
-    const cf = CFB.utils.cfb_new();
-    const head = Buffer.alloc(256); head.write('HWP Document File', 'latin1'); head.writeUInt32LE(0x05000300, 32); head.writeUInt32LE(flags, 36);
-    CFB.utils.cfb_add(cf, '/FileHeader', head);
-    CFB.utils.cfb_add(cf, '/BodyText/Section0', body);
-    return CFB.write(cf, { type: 'buffer' });
-  };
   const want = '첫 문단\t탭 뒤\n다음 줄\n\n표 설명\n이름 | 값 / 둘째 줄\n | 끝 칸\n표 다음 문단';
   assert.deepEqual(await read('공문.hwp', hwp(1, deflateRawSync(section))), { kind: '한글', detail: '', text: want, chars: want.length });
   assert.equal((await read('안눌림.hwp', hwp(0, section))).text, want, '압축하지 않은 문서');
@@ -652,4 +660,81 @@ test('첨부 파일: 여유 메모리로 감당할 수 없는 분량이면 보�
   available = 2e9;
   const none = await api('/chat', 'POST', { text: '요약', model: 'plain:1b', files: [{ name: '보고서.txt', data: b64(text) }] });
   assert.match(none.body.error, /plain:1b 모델이 이만한 분량의 파일을 읽을 수 없습니다. 다른 앱을 닫아 메모리를 비우거나 더 짧은 파일로/);
+});
+
+/* ---------- 보안: 일부러 꼬아 만든 입력 ---------- */
+// 고치기 전에는 아래 입력들이 몇 초에서 몇 분, 메모리 수 GB를 썼다. 지금은 수십 ms면 끝나므로 넉넉한 한도 안에 끝나는지만 본다.
+const quick = async (label, fn, ms = 3000) => {
+  const t = performance.now();
+  try { return await fn(); } finally { assert.ok(performance.now() - t < ms, `${label}: ${Math.round(performance.now() - t)}ms 걸림`); }
+};
+
+test('보안: 꼬아 놓은 웹 페이지도 금방 읽고, 검색어 때문에 다른 사이트로 넘어가지 않는다', async (t) => {
+  for (const [label, s] of [['<', '<'.repeat(4e5)], ['<script', '<script'.repeat(6e4)], ['\\r', 'a' + '\r'.repeat(4e5) + 'b'], ['<a ', '<a '.repeat(1.3e5)], ['<!--', '<!--'.repeat(1e5)], [' \\n', ' \n'.repeat(2e5)]]) await quick(`${label} 반복`, () => htmlToText(s));
+  assert.equal(htmlToText('<p>가</p><script>if (a < b) { x("</p>") }</script><p>나</p>'), '가\n나');
+  assert.equal(htmlToText('가<!-- <p>주석</p> -->나<STYLE>a{}</STYLE >다<noscript>x</noscript>라'), '가 나 다 라');
+  assert.equal(htmlToText('가<!-- 닫지 않은 주석 <p>나</p>'), '가');
+  // DuckDuckGo는 "!w 서울"처럼 !로 시작하는 낱말이 있으면 다른 사이트로 넘긴다
+  assert.deepEqual(['!w 서울 날씨', '서울 !g 날씨', '\\날씨', '! 날씨', '!!w', 'C++ 뜻!', 7].map(cleanQuery), ['w 서울 날씨', '서울 g 날씨', '날씨', '날씨', 'w', 'C++ 뜻!', '7']);
+  // 이 맥이 직접 붙어 있는 망의 주소는 공인 주소 대역이어도 열지 않는다. 범위가 터무니없이 넓은 설정은 무시한다.
+  t.mock.method(os, 'networkInterfaces', () => ({
+    en0: [{ address: '93.184.216.5', family: 'IPv4', internal: false, cidr: '93.184.216.5/24' }, { address: '2400:1000:1::5', family: 'IPv6', internal: false, cidr: '2400:1000:1::5/64' }],
+    odd: [{ address: '8.0.0.1', family: 'IPv4', internal: false, cidr: '8.0.0.1/0' }],
+  }));
+  assert.deepEqual(['93.184.216.77', '93.184.217.1', '8.8.8.8', '2400:1000:1::99', '2400:1000:2::1'].map(isPublicAddress), [false, true, true, false, true]);
+});
+
+test('보안: 조작된 파일이 메모리와 시간을 차지하지 못한다', async () => {
+  // 섹터를 거꾸로 이은 OLE 파일. 범용 라이브러리로 열면 파일 크기의 제곱만큼 복사해서, 2MB짜리가 수 GB를 썼다.
+  const backwards = (bytes, dirToo) => {
+    const total = Math.floor(bytes / 512) - 1, fats = Math.ceil(total / 128), buf = Buffer.alloc((total + 1) * 512);
+    Buffer.from('d0cf11e0a1b11ae1', 'hex').copy(buf);
+    buf.writeUInt16LE(0x3e, 24); buf.writeUInt16LE(3, 26); buf.writeUInt16LE(0xfffe, 28); buf.writeUInt16LE(9, 30); buf.writeUInt16LE(6, 32);
+    buf.writeInt32LE(fats, 44); buf.writeInt32LE(dirToo ? total - 1 : fats, 48); buf.writeInt32LE(0x1000, 56); buf.writeInt32LE(-2, 60); buf.writeInt32LE(-2, 68);
+    for (let i = 0; i < 109; i++) buf.writeInt32LE(i < fats ? i : -1, 76 + i * 4);
+    for (let s = 0; s < total; s++) buf.writeInt32LE(s < fats ? -3 : s === fats ? -2 : s - 1, 512 + s * 4);
+    return { buf, fats };
+  };
+  for (const dirToo of [false, true]) await assert.rejects(quick('거꾸로 이은 사슬', () => read('a.hwp', backwards(2 ** 21, dirToo).buf)), /옛 오피스 형식/);
+  const loop = backwards(3e5, false); loop.buf.writeInt32LE(loop.fats, 512 + loop.fats * 4); // 항목 목록이 자기 자신으로 이어진다
+  await assert.rejects(quick('끝나지 않는 사슬', () => read('a.hwp', loop.buf)), /파일을 열 수 없습니다. 손상되었을 수 있습니다/);
+  await assert.rejects(quick('잘린 파일', () => read('a.hwp', backwards(3e5, false).buf.subarray(0, 700))), /파일을 열 수 없습니다/);
+
+  // 압축 폭탄: 100KB쯤 되는 구역이 100MB로 풀린다
+  const bomb = hwp(1, deflateRawSync(Buffer.alloc(100 * 2 ** 20)));
+  assert.ok(bomb.length < 300_000);
+  await assert.rejects(quick('압축 폭탄', () => read('b.hwp', bomb)), /문서가 너무 커서 읽을 수 없습니다/);
+  // 풀면 글자가 한없이 나오는 문서는 한도(500만 자)까지만 읽는다. 고치기 전에는 174KB 파일이 메모리 2.5GB를 썼다.
+  const para = Buffer.concat([record(66, 0), record(67, 1, wide('가나다라마바사아'.repeat(2000)))]);
+  const long = hwp(1, deflateRawSync(Buffer.concat(Array(400).fill(para)))); // 640만 자
+  const cut = await quick('긴 한글 문서', () => read('c.hwp', long), 8000);
+  assert.ok(cut.chars >= 4_900_000 && cut.chars <= 5_100_000, `${cut.chars}자`);
+  const one = await quick('한 문단이 긴 문서', () => read('d.hwp', hwp(1, deflateRawSync(Buffer.concat([record(66, 0), record(67, 1, wide('가'.repeat(7e6)))])))), 8000);
+  assert.ok(one.chars <= 5_100_000, `${one.chars}자`);
+
+  // 빈칸과 줄바꿈만 수백만 개
+  assert.equal((await quick('빈칸', () => read('s.txt', Buffer.from('가' + ' '.repeat(2e6) + '\n' + ' \n'.repeat(3e5) + '나')))).text, '가\n\n나');
+  // 엑셀: 있을 수 없는 열 번호는 무시하고, 닫지 않은 칸이 많아도 금방 끝난다
+  const book = (sheet) => zip({ 'xl/workbook.xml': '<workbook><sheets><sheet name="표" sheetId="1" r:id="rId1"/></sheets></workbook>', 'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>', 'xl/worksheets/sheet1.xml': `<worksheet><sheetData>${sheet}</sheetData></worksheet>` });
+  const far = await quick('열 번호', () => read('x.xlsx', book('<row r="1"><c r="A1" t="inlineStr"><is><t>가</t></is></c><c r="ZZZZZZZ1" t="inlineStr"><is><t>멀리</t></is></c></row>')));
+  assert.equal(far.text, '[시트: 표]\n가\t멀리');
+  await quick('닫지 않은 칸', () => read('y.xlsx', book(`<row r="1">${'<c r="A1" t="s"><v>'.repeat(1e5)}</row><row r="2"><c r="A2"><v>1</v></c></row>`)).catch(() => null));
+
+  // 읽는 동안 서버의 메모리가 한도보다 늘면 그만둔다(자바스크립트 밖의 버퍼는 스레드의 한도로 막을 수 없다)
+  let calls = 0;
+  await assert.rejects(extractFiles([{ name: 'a.txt', data: Buffer.from('x') }], { memory: 1e6, poll: 1, rss: () => (calls++ ? 3e9 : 1e9) }), /메모리를 너무 많이 써서 중단했습니다/);
+  assert.equal((await extractFiles([{ name: 'a.txt', data: Buffer.from('괜찮음') }], { memory: 1e6, poll: 1, rss: () => 1e9 }))[0].text, '괜찮음');
+});
+
+test('보안: 다른 사이트의 페이지가 보낸 요청은 받지 않고, 뜻밖의 오류는 내용을 밖으로 내보내지 않는다', async (t) => {
+  const { api, base } = await setup(t, { memory: async () => { throw new Error('ENOENT: /Users/someone/private/pocket.db'); } });
+  for (const [site, status] of [['cross-site', 403], ['same-site', 403], ['same-origin', 200], ['none', 200]]) assert.equal((await api('/conversations', 'GET', undefined, { 'sec-fetch-site': site })).status, status, site);
+  const page = await fetch(base + '/', { headers: { 'sec-fetch-site': 'cross-site' } }); // 주소를 눌러 들어오는 것은 된다
+  assert.deepEqual([page.status, page.headers.get('cross-origin-resource-policy'), page.headers.get('cross-origin-opener-policy')], [200, 'same-origin', 'same-origin']);
+  // 대화 번호 자리에 글자가 아닌 것을 넣어도 DB까지 가지 않는다
+  assert.equal((await api('/chat', 'POST', { text: 'x', model: 'ink:26b', conversationId: { a: 1 } })).status, 404);
+  const logged = t.mock.method(console, 'error', () => {});
+  const boom = await api('/state');
+  assert.deepEqual([boom.status, boom.body.error], [500, '서버에서 오류가 났습니다. 잠시 뒤에 다시 시도해 주세요.']);
+  assert.equal(logged.mock.callCount(), 1, '자세한 내용은 서버 로그에 남긴다');
 });

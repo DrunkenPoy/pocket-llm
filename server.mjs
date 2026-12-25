@@ -44,7 +44,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
     if (!v || typeof v !== 'object') throw new HttpError(400, '잘못된 요청입니다.');
     return v;
   }
-  const need = (cid) => store.getConversation(cid) ?? (() => { throw new HttpError(404, '대화를 찾을 수 없습니다.'); })();
+  const need = (cid) => (typeof cid === 'string' ? store.getConversation(cid) : null) ?? (() => { throw new HttpError(404, '대화를 찾을 수 없습니다.'); })();
 
   async function settings(b, conv) {
     const models = await ollama.models();
@@ -196,6 +196,8 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
   async function handle(req, res) {
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('referrer-policy', 'no-referrer');
+    res.setHeader('cross-origin-resource-policy', 'same-origin');
+    res.setHeader('cross-origin-opener-policy', 'same-origin');
     res.setHeader('content-security-policy', "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     // 다른 웹사이트가 이 서버를 몰래 호출하거나(DNS 리바인딩, CSRF), Funnel로 인터넷에 공개되는 것을 막는다.
     if (!hostAllowed(req.headers.host ?? '')) throw new HttpError(403, '허용되지 않은 주소입니다.');
@@ -203,6 +205,9 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
     if (req.method !== 'GET' && req.headers.origin && URL.parse(req.headers.origin)?.host !== req.headers.host) throw new HttpError(403, '허용되지 않은 요청입니다.');
 
     const path = new URL(req.url, 'http://x').pathname;
+    // 다른 사이트의 페이지가 보낸 요청은 읽기 요청이라도 받지 않는다. 브라우저가 붙여 주는 Sec-Fetch-Site로 구분한다(직접 연 주소는 none).
+    const site = req.headers['sec-fetch-site'];
+    if (path.startsWith('/api/') && site && site !== 'same-origin' && site !== 'none') throw new HttpError(403, '허용되지 않은 요청입니다.');
     let m;
     if (req.method === 'GET' && (m = /^\/api\/conversations\/([\w-]+)\/stream$/.exec(path))) return stream(req, res, m[1]);
     if (req.method === 'GET' && (m = /^\/api\/images\/([\w-]+)$/.exec(path))) {
@@ -233,8 +238,10 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
   const server = http.createServer((req, res) => handle(req, res).catch((e) => {
     if (!e.status) console.error('[http]', req.method, req.url, e);
     if (res.headersSent) return res.destroy();
-    res.writeHead(e.status ?? 502, { 'content-type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ error: e.message }));
+    // 예상한 오류(잘못된 요청, Ollama가 알려 준 오류)만 내용을 보여 준다. 그 밖의 오류는 파일 경로나 DB 메시지가 섞일 수 있어 로그에만 남긴다.
+    const known = e.status || e.expose || e.reported;
+    res.writeHead(e.status ?? (known ? 502 : 500), { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: known ? e.message : '서버에서 오류가 났습니다. 잠시 뒤에 다시 시도해 주세요.' }));
   }));
   return { server, store, jobs };
 }

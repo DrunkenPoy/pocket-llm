@@ -105,7 +105,7 @@ marked.use({ tokenizer: { del(src) {
 } } });
 DOMPurify.addHook('afterSanitizeAttributes', (n) => { if (n.tagName === 'A') { n.target = '_blank'; n.rel = 'noopener noreferrer'; } });
 function renderMarkdown(target, text) {
-  target.innerHTML = DOMPurify.sanitize(marked.parse(text), { FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'img', 'svg', 'video', 'audio'], FORBID_ATTR: ['style', 'id'] });
+  target.innerHTML = DOMPurify.sanitize(marked.parse(text), { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'img', 'svg', 'video', 'audio'], FORBID_ATTR: ['style', 'id'] });
   for (const pre of target.querySelectorAll('pre')) {
     const code = pre.querySelector('code') ?? pre;
     const lang = /language-([\w+#-]+)/.exec(code.className)?.[1] ?? '코드';
@@ -198,7 +198,7 @@ function assistantView(m) {
       const running = m.status === 'streaming';
       view.ph = ph; view.paintPhase();
       tail.replaceChildren();
-      if (m.sources.length) tail.append(el('details', { className: 'sources' }, el('summary', { textContent: `찾아본 페이지 ${m.sources.length}개` }), el('ol', {}, ...m.sources.map((s) => el('li', {}, el('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer', textContent: s.title || s.url }))))));
+      if (m.sources.length) tail.append(el('details', { className: 'sources' }, el('summary', { textContent: `찾아본 페이지 ${m.sources.length}개` }), el('ol', {}, ...m.sources.map((s) => el('li', {}, el('a', { href: /^https?:\/\//i.test(s.url) ? s.url : '#', target: '_blank', rel: 'noopener noreferrer', textContent: s.title || s.url }))))));
       if (m.status === 'error') tail.append(el('div', { className: 'err', textContent: m.error }));
       if (m.status === 'stopped') tail.append(el('div', { className: 'stopped', textContent: '답변을 중지했습니다.' }));
       if (m.stats?.truncated) tail.append(el('div', { className: 'stopped', textContent: '길이 한도에 닿아 답변이 끊겼습니다.' }));
