@@ -3,3 +3,4 @@ data/
 *.log
 ._*
 .DS_Store
+build/

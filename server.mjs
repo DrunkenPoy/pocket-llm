@@ -2,6 +2,7 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import net from 'node:net';
+import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, extname } from 'node:path';
 import { openStore } from './lib/db.mjs';
@@ -9,6 +10,7 @@ import { createOllama } from './lib/ollama.mjs';
 import { createJobs } from './lib/jobs.mjs';
 import { webSearch } from './lib/search.mjs';
 import { readMemory, modelFit, neededFor } from './lib/memory.mjs';
+import { createSetup } from './lib/setup.mjs';
 import { extractFiles, estTokens, attachBudget, planFiles, MAX_FILES, MAX_FILE_BYTES } from './lib/files.mjs';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
@@ -19,6 +21,7 @@ const VENDOR = {
   '/vendor/highlight.js': 'node_modules/@highlightjs/cdn-assets/highlight.min.js', // 코드 색칠
   '/vendor/katex.js': 'node_modules/katex/dist/katex.min.js', // 수식
   '/vendor/katex.css': 'node_modules/katex/dist/katex.min.css',
+  '/vendor/qrcode.js': 'node_modules/qrcode-generator/dist/qrcode.js', // 휴대폰 연결의 QR 코드
 };
 // 수식 글꼴. katex.css가 fonts/…로 부른다. 정해진 이름 꼴만 받는다.
 const KATEX_FONT = /^\/vendor\/fonts\/(KaTeX_[A-Za-z0-9-]+\.woff2)$/;
@@ -34,11 +37,19 @@ export function hostAllowed(host) {
   return name === 'localhost' || name === '127.0.0.1' || name.endsWith('.ts.net');
 }
 
+// 서버가 도는 컴퓨터에서 직접 연 요청인지. 설치와 연결 설정은 이때만 바꿀 수 있다.
+// 다른 기기의 요청은 tailscale serve나 휴대폰 연결 프로그램(link/)이 넘겨주는데, 둘 다 X-Forwarded-For를 붙인다.
+export function isLocal(req) {
+  const name = URL.parse('http://' + req.headers.host)?.hostname;
+  return (name === 'localhost' || name === '127.0.0.1') && !req.headers['x-forwarded-for'] && !req.headers['tailscale-user-login'];
+}
+
 // defaultModel: 처음 여는 기기에서 골라 둘 모델(DEFAULT_MODEL). 없거나 설치되어 있지 않으면 Ollama가 알려 주는 첫 모델을 쓴다.
-export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = readMemory, slowMs, extract = extractFiles, defaultModel = process.env.DEFAULT_MODEL }) {
+export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = readMemory, slowMs, extract = extractFiles, defaultModel = process.env.DEFAULT_MODEL, setup: setupOptions = {} }) {
   const store = openStore(dbPath);
   const ollama = createOllama(ollamaUrl);
   const jobs = createJobs({ store, ollama, search, memory, slowMs });
+  const setup = createSetup({ ollama, port: () => server.address()?.port, ...setupOptions });
 
   async function body(req) {
     if (!/^application\/json/.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'JSON 형식이 필요합니다.');
@@ -222,7 +233,19 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
       await ollama.unload(model);
       return { ok: true };
     }],
+    // 처음 설치할 때의 준비와 설정(lib/setup.mjs). 서버가 도는 컴퓨터에서만 쓸 수 있다.
+    ['GET', /^\/api\/setup$/, async (req) => { onlyLocal(req); return setup.status(); }],
+    ['POST', /^\/api\/setup\/(start|cancel|link|autostart)$/, async (req, what) => {
+      onlyLocal(req);
+      const b = await body(req);
+      if (what === 'start') setup.start({ model: b.model, engineOnly: b.engineOnly === true });
+      else if (what === 'cancel') setup.cancel();
+      else if (what === 'link') setup.setLink({ on: b.on === true, logout: b.logout === true });
+      else setup.setAutostart(b.on === true);
+      return setup.status();
+    }],
   ];
+  const onlyLocal = (req) => { if (!isLocal(req)) throw new HttpError(403, '포켓LLM이 설치된 컴퓨터에서만 바꿀 수 있습니다.'); };
 
   function stream(req, res, id) {
     need(id);
@@ -290,22 +313,26 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
     res.writeHead(e.status ?? (known ? 502 : 500), { 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ error: known ? e.message : '서버에서 오류가 났습니다. 잠시 뒤에 다시 시도해 주세요.' }));
   }));
-  return { server, store, jobs };
+  return { server, store, jobs, setup };
 }
 
+const portFree = (port) => new Promise((resolve) => {
+  const probe = net.createServer();
+  probe.once('error', () => resolve(false));
+  probe.listen(port, '127.0.0.1', () => probe.close(() => resolve(true)));
+});
 // 포트가 비어 있는지 확인한다. 이미 다른 포켓LLM 서버가 쓰고 있으면 조용히 기다렸다가 넘겨받는다.
 // (자동 실행된 서버와 손으로 띄운 서버가 함께 있어도 충돌하지 않게 하기 위함)
 export async function waitForPort(port, { interval = 10000, log = console.log } = {}) {
   for (let told = false; ; told = true) {
-    const free = await new Promise((resolve) => {
-      const probe = net.createServer();
-      probe.once('error', () => resolve(false));
-      probe.listen(port, '127.0.0.1', () => probe.close(() => resolve(true)));
-    });
-    if (free) return;
+    if (await portFree(port)) return;
     if (!told) log(`${new Date().toISOString()} ${port}번 포트를 다른 서버가 쓰고 있어 기다립니다.`);
     await new Promise((r) => setTimeout(r, interval));
   }
+}
+export async function freePort(from, tries = 20) {
+  for (let p = from; p < from + tries; p++) if (await portFree(p)) return p;
+  throw new Error(`${from}번부터 ${tries}개의 포트가 모두 쓰이고 있습니다.`);
 }
 
 // 이 파일을 직접 실행했을 때만 서버를 띄운다. import.meta.main은 Node 22.18부터 있어서, 그보다 옛 버전에서는 경로를 비교한다.
@@ -313,7 +340,7 @@ export async function waitForPort(port, { interval = 10000, log = console.log } 
 const sameFile = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 const isMain = import.meta.main ?? (!!process.argv[1] && sameFile(import.meta.url, pathToFileURL(realpathSync(process.argv[1])).href));
 if (isMain) {
-  const port = Number(process.env.PORT ?? 8787);
+  const app = process.env.POCKET_HOME; // 설치 앱(desktop/)이 띄웠을 때만 있다
   // 코드와 데이터를 외장 드라이브에 둘 수 있다. 드라이브가 빠지면 종료해서, 다시 연결됐을 때 새로 시작되게 한다(scripts/service.sh).
   // 파일을 여는 방식으로 확인하지 않는다: macOS의 접근 허용 확인에 걸리면 서버 전체가 멈출 수 있다.
   setInterval(() => {
@@ -321,10 +348,35 @@ if (isMain) {
     console.error(`${new Date().toISOString()} 서버 파일이 보이지 않아(드라이브 연결이 끊겼을 수 있습니다) 서버를 종료합니다.`);
     process.exit(1);
   }, 10000);
-  await waitForPort(port);
+  let port = Number(process.env.PORT ?? 8787);
+  // 설치 앱은 기다리지 않고 비어 있는 다음 번호를 쓴다. 이 번호를 다른 프로그램이 쓰고 있어도 앱이 열려야 한다.
+  if (app) port = await freePort(port); else await waitForPort(port);
+  const shell = app ? connectShell() : null;
   // 데이터베이스는 포트를 차지한 뒤에 연다. 기다리는 서버가 실행 중인 서버의 답변을 '중단'으로 표시하면 안 된다.
-  const { server } = createApp({ dbPath: process.env.DB_PATH ?? join(ROOT, 'data', 'pocket.db'), ollamaUrl: process.env.OLLAMA_URL });
+  const { server, setup } = createApp({
+    dbPath: process.env.DB_PATH ?? join(app ?? join(ROOT, 'data'), 'pocket.db'), ollamaUrl: process.env.OLLAMA_URL,
+    setup: app ? { home: app, linkBin: process.env.POCKET_LINK || null, shell } : {},
+  });
   server.on('error', (e) => { console.error(`${new Date().toISOString()} 서버 오류: ${e.message}`); process.exit(1); });
   // 이 컴퓨터 안에서만 듣는다. 휴대폰 접속은 tailscale serve가 암호화해서 넘겨준다.
-  server.listen(port, '127.0.0.1', () => console.log(`${new Date().toISOString()} 포켓LLM: http://localhost:${port} (pid ${process.pid})`));
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`${new Date().toISOString()} 포켓LLM: http://localhost:${port} (pid ${process.pid})`);
+    shell?.send({ type: 'ready', url: `http://localhost:${port}` });
+    setup.boot().catch((e) => console.error('[setup]', e));
+  });
+  if (shell) {
+    let going = false;
+    const quit = async () => { if (going) return; going = true; await setup.close(); process.exit(0); };
+    shell.onClose = quit; process.on('SIGTERM', quit); process.on('SIGINT', quit);
+  }
+}
+
+// 설치 앱(맥의 메뉴 막대 앱, 윈도우의 작업 표시줄 앱)과 주고받는 통로.
+// 앱으로 보내는 것: 표준 출력에 "@pocket {JSON}" 한 줄. 앱이 보내는 것: 표준 입력에 "autostart on|off" 한 줄. 표준 입력이 닫히면 앱이 꺼진 것이다.
+function connectShell() {
+  const shell = { autostart: null, onClose: () => process.exit(0), send: (m) => process.stdout.write(`@pocket ${JSON.stringify(m)}\n`),
+    setAutostart(on) { shell.autostart = on; shell.send({ type: 'autostart', on }); } };
+  createInterface({ input: process.stdin }).on('line', (line) => { const m = /^autostart (on|off)$/.exec(line.trim()); if (m) shell.autostart = m[1] === 'on'; }).on('close', () => shell.onClose());
+  process.stdout.on('error', () => {});
+  return shell;
 }

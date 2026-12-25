@@ -1,4 +1,5 @@
 import { mathMarkdown, prepareMath } from './math.js';
+import { createSetupUI } from './setup.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
@@ -26,7 +27,7 @@ async function api(path, { method = 'GET', body } = {}) {
   if (!res.ok) throw Object.assign(new Error(down ? `${host()}의 포켓LLM 서버가 꺼져 있습니다. 서버를 다시 켜 주세요. 코드를 외장 드라이브에 두었다면 연결되어 있는지도 확인하세요.` : data.error ?? `서버 오류 (${res.status})`), { status: res.status });
   return data;
 }
-const NO_MODELS = 'Ollama에 대화용 모델이 없습니다. 서버가 도는 컴퓨터의 터미널에서 "ollama pull 모델이름"으로 받은 뒤 이 화면을 다시 열어 주세요.';
+const NO_MODELS = "AI 모델이 없습니다. 포켓LLM이 설치된 컴퓨터에서 왼쪽 위 메뉴의 '모델 받기'로 받아 주세요.";
 // 다른 알릴 것이 없는 동안에는, 모델이 하나도 없다는 안내를 계속 보여 준다.
 let noModels = false;
 function notice(msg) { msg ||= noModels ? NO_MODELS : ''; $('notice').textContent = msg; $('notice').hidden = !msg; }
@@ -62,10 +63,11 @@ function pickModel(name, think) {
   S.think = m ? (m.thinkValues.includes(think) ? think : m.defaultThink) : null;
   syncControls();
 }
+function setPlatform(name) { if (name && name !== store.get('platform')) { store.set('platform', name); if (!S.messages.length) renderAll(); } }
 async function refreshState() {
   const st = await api('/state');
   S.models = st.models; S.loaded = st.loaded; S.memory = st.memory;
-  if (st.platform && st.platform !== store.get('platform')) { store.set('platform', st.platform); if (!S.messages.length) renderAll(); }
+  setPlatform(st.platform);
   // 처음 설치한 사람은 모델이 하나도 없을 수 있다. 받는 방법을 알려 주고, 받으면 안내를 내린다.
   const had = noModels; noModels = !S.models.length;
   if (noModels || had) notice();
@@ -77,7 +79,7 @@ async function refreshState() {
 // 이미 있는 대화의 설정은 서버에도 저장해, 다른 기기에서 열어도 같게 보인다.
 const saveSettings = () => S.conv && api(`/conversations/${S.conv.id}`, { method: 'PATCH', body: { model: S.model, think: S.think, webSearch: S.webSearch } }).catch(report);
 
-function openSheet(...nodes) { $('sheetBody').replaceChildren(...nodes); if (!$('sheet').open) $('sheet').showModal(); }
+function openSheet(...nodes) { $('sheetBody').replaceChildren(...nodes.filter(Boolean)); if (!$('sheet').open) $('sheet').showModal(); }
 const closeSheet = () => $('sheet').close();
 function option(title, sub, on, onclick, extra) {
   return el('div', { className: 'opt' + (on ? ' on' : '') }, el('button', { type: 'button', onclick }, el('b', { textContent: title }), sub ? el('small', { textContent: sub }) : null), extra);
@@ -96,7 +98,8 @@ function modelSheet() {
     return row;
   });
   const mem = S.memory?.available != null ? `지금 여유 메모리 약 ${gb(S.memory.available)} (전체 ${gb(S.memory.total)}). ` : '';
-  openSheet(el('h2', { textContent: '모델' }), el('p', { className: 'hint', textContent: mem + '한 번에 하나만 올리며, 올라가 있던 모델은 먼저 내립니다. 바꾸면 첫 답변까지 1분 정도 걸릴 수 있습니다.' }), ...rows);
+  openSheet(el('h2', { textContent: '모델' }), el('p', { className: 'hint', textContent: mem + '한 번에 하나만 올리며, 올라가 있던 모델은 먼저 내립니다. 바꾸면 첫 답변까지 1분 정도 걸릴 수 있습니다.' }), ...rows,
+    setupUI.local ? option('다른 모델 받기', '', false, () => { closeSheet(); attempt(setupUI.models)(); }) : null);
 }
 $('modelBtn').onclick = async () => { modelSheet(); try { await refreshState(); if ($('sheet').open) modelSheet(); notice(); } catch (e) { closeSheet(); report(e); } };
 $('thinkBtn').onclick = () => openSheet(el('h2', { textContent: '생각 강도' }), el('p', { className: 'hint', textContent: '높을수록 꼼꼼하지만 느립니다.' }),
@@ -741,6 +744,11 @@ async function install() {
 $('installBtn').onclick = install;
 addEventListener('online', () => { if (!$('offline').hidden) reconnect(); });
 
+/* ---------- 처음 준비와 휴대폰 연결 (public/setup.js) ---------- */
+const setupUI = createSetupUI({ $, el, api, copy, report, host, onPlatform: setPlatform, onReady: () => refreshState().catch(report) });
+$('phoneBtn').onclick = () => { $('drawer').close(); attempt(setupUI.phone)(); };
+$('getModelBtn').onclick = () => { $('drawer').close(); attempt(setupUI.models)(); };
+
 /* ---------- 화면 높이(키보드)와 시작 ---------- */
 const vv = window.visualViewport;
 function fit() {
@@ -758,5 +766,5 @@ document.addEventListener('visibilitychange', () => {
   refreshState().then(() => S.live || notice(), report);
 });
 renderAll();
-attempt(async () => { await refreshState(); const last = store.get('conv'); if (last) { S.conv = { id: last }; await reload(last); } })();
+attempt(async () => { if (await setupUI.check().catch(() => false)) return; await refreshState(); const last = store.get('conv'); if (last) { S.conv = { id: last }; await reload(last); } })();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

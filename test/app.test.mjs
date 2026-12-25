@@ -9,6 +9,11 @@ import { fileURLToPath } from 'node:url';
 import { readMemory } from '../lib/memory.mjs';
 import { createApp, hostAllowed, waitForPort } from '../server.mjs';
 import { openStore } from '../lib/db.mjs';
+import { createSetup, recommend, download, CATALOG } from '../lib/setup.mjs';
+import { createOllama } from '../lib/ollama.mjs';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, chmodSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { parseResults, isPublicAddress, fetchPublic, htmlToText, cleanQuery } from '../lib/search.mjs';
 import { deflateRawSync } from 'node:zlib';
@@ -36,6 +41,7 @@ async function fakeOllama() {
     const b = raw ? JSON.parse(raw) : {};
     const json = (o) => res.end(JSON.stringify(o));
     if (req.url === '/api/tags') return json({ models: Object.keys(models).map((name) => ({ name, digest: models[name].digest ?? 'd', size: models[name].size ?? 2e10 })) });
+    if (req.url === '/api/version') return json({ version: '0.40.0' });
     if (req.url === '/api/show') return json(models[b.model]);
     if (req.url === '/api/ps') return json({ models: [...f.loaded].map((name) => ({ name, size: models[name]?.size ?? 2e10 })) });
     if (req.url === '/api/generate') { f.unloaded.push(b.model); f.loaded.delete(b.model); return json({ done: true }); }
@@ -986,4 +992,108 @@ test('수식 찾기: 수식만 떼어 내고, 금액·코드·닫히지 않은 �
     render(text);
     assert.ok(performance.now() - t0 < 1500, `${text.slice(0, 12)}… ${Math.round(performance.now() - t0)}ms`);
   }
+});
+
+/* ---- 처음 설치할 때의 준비 (lib/setup.mjs) ---- */
+const until = async (fn, what = '기다리던 상태', ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(25)) { const v = await fn(); if (v) return v; } assert.fail(`${what}가 되지 않았습니다.`); };
+const tmpDir = (t) => { const d = mkdtempSync(join(os.tmpdir(), 'pocket-setup-')); t.after(() => rmSync(d, { recursive: true, force: true, maxRetries: 5 })); return d; };
+
+test('준비: 이 컴퓨터에서 연 요청만 설정을 바꿀 수 있다', async (t) => {
+  const { api } = await setup(t);
+  const here = await api('/setup');
+  assert.equal(here.status, 200);
+  assert.equal(here.body.engine.ready, true);
+  assert.equal(here.body.engine.installable, false); // 소스로 실행하면 엔진을 받아 설치하지 않는다
+  assert.equal(here.body.link, null);
+  for (const h of [{ 'x-forwarded-for': '100.64.0.9' }, { 'tailscale-user-login': 'a@example.com' }]) {
+    assert.equal((await api('/setup', 'GET', undefined, h)).status, 403);
+    assert.equal((await api('/setup/start', 'POST', { model: 'a:1b' }, h)).status, 403);
+  }
+  assert.equal((await api('/setup/start', 'POST', { model: '../x y' })).status, 400);
+  assert.equal((await api('/setup/link', 'POST', { on: true })).status, 400);
+});
+
+test('준비: 메모리에 맞는 모델 권하기', () => {
+  assert.deepEqual([8, 16, 24, 32, 64].map((g) => recommend(g * 2 ** 30)), ['gemma4:e2b', 'gemma4:e4b', 'gemma4:12b', 'gemma4:12b', 'gemma4:26b']);
+  assert.equal(recommend(15.7 * 2 ** 30), 'gemma4:e4b'); // 16GB 컴퓨터는 15.7GB 안팎으로 알려 준다
+  assert.ok(CATALOG.every((m) => m.size > 1e9));
+});
+
+test('준비: 끊기면 이어서 받고, 내용이 다르면 버린다', async (t) => {
+  const data = Buffer.alloc(300000, 'pocket'), sha256 = createHash('sha256').update(data).digest('hex');
+  const ranges = [];
+  const srv = http.createServer((req, res) => {
+    const from = Number(/bytes=(\d+)-/.exec(req.headers.range ?? '')?.[1] ?? 0);
+    ranges.push(from);
+    if (from >= data.length) { res.writeHead(416); return res.end(); }
+    res.writeHead(from ? 206 : 200, { 'content-length': data.length - from });
+    if (ranges.length < 3) { res.write(data.subarray(from, from + 100000)); setTimeout(() => res.destroy(), 60); } else res.end(data.subarray(from));
+  });
+  const url = `http://127.0.0.1:${await listen(srv)}`; t.after(() => { srv.closeAllConnections(); srv.close(); });
+  const file = join(tmpDir(t), 'x');
+  await download(url, file, { sha256, size: data.length, wait: 10 });
+  assert.ok(readFileSync(file).equals(data));
+  assert.equal(ranges[0], 0); assert.ok(ranges[1] > 0 && ranges[2] > ranges[1], String(ranges));
+  await download(url, file, { sha256, size: data.length, wait: 10 }); // 이미 다 받아 두었으면 그대로 쓴다
+  await assert.rejects(download(url, file, { sha256: 'f'.repeat(64), size: 1, wait: 10 }), /원본과 다릅니다/);
+  assert.equal(existsSync(file), false);
+});
+
+// 가짜 엔진(셸 스크립트)이 든 압축 파일을 받아 풀고, 띄우고, 모델까지 받는 전체 과정
+test('준비: 엔진 설치 → 실행 → 모델 받기, 휴대폰 연결', { skip: process.platform === 'win32' && '셸 스크립트로 만든 가짜 엔진을 쓴다' }, async (t) => {
+  const dir = tmpDir(t), home = join(dir, 'home dir'), src = join(dir, 'src'); mkdirSync(src);
+  const probe = http.createServer(); const port = await listen(probe); await new Promise((r) => probe.close(r));
+  writeFileSync(join(src, 'fake.mjs'), `import http from 'node:http';
+    const [host, port] = process.env.OLLAMA_HOST.split(':'); const have = [];
+    http.createServer(async (q, s) => { let b = ''; for await (const c of q) b += c;
+      if (q.url === '/api/version') return s.end('{"version":"1"}');
+      if (q.url === '/api/tags') return s.end(JSON.stringify({ models: have.map((name) => ({ name, digest: 'd', size: 1 })) }));
+      if (q.url === '/api/pull') { const { model } = JSON.parse(b); const w = (o) => s.write(JSON.stringify(o) + '\\n');
+        if (model.startsWith('none')) return s.end(JSON.stringify({ error: 'pull model manifest: file does not exist' }));
+        w({ status: 'pulling manifest' }); w({ status: 'pulling a', digest: 'a', total: 100, completed: 40 }); w({ status: 'pulling b', digest: 'b', total: 50, completed: 10 });
+        if (model.startsWith('slow')) return; // 끝나지 않는다(그만 받기 시험)
+        have.push(model); w({ status: 'success' }); return s.end(); }
+      s.statusCode = 404; s.end('{}'); }).listen(+port, host);`);
+  writeFileSync(join(src, 'ollama'), `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/fake.mjs"\n`); chmodSync(join(src, 'ollama'), 0o755);
+  execFileSync('/usr/bin/tar', ['-czf', join(dir, 'e.tgz'), '-C', src, 'ollama', 'fake.mjs'], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+  const tgz = readFileSync(join(dir, 'e.tgz'));
+  const files = http.createServer((_q, s) => s.end(tgz)); const url = `http://127.0.0.1:${await listen(files)}/e.tgz`; t.after(() => files.close());
+  const linkBin = join(dir, 'link'), linkLog = join(dir, 'link.txt');
+  writeFileSync(linkBin, `#!/bin/sh\necho "$@" > "${linkLog}"\necho '{"state":"ready","url":"https://x.ts.net"}'\nwhile read -r l; do echo "$l" >> "${linkLog}"; done\necho end >> "${linkLog}"\n`); chmodSync(linkBin, 0o755);
+  const make = () => createSetup({ ollama: createOllama(`http://127.0.0.1:${port}`), home, linkBin, port: () => 4321, url, find: () => null, log: () => {},
+    spec: { file: 'e.tgz', size: tgz.length, room: 1, sha256: createHash('sha256').update(tgz).digest('hex') }, shell: { autostart: false, setAutostart(on) { this.autostart = on; } } });
+  let s = make(); t.after(() => s.close());
+  await s.boot();
+  let st = await s.status();
+  assert.deepEqual([st.engine.ready, st.engine.found, st.engine.installable, st.installed, st.autostart.on, st.link.on], [false, false, true, 0, false, false]);
+
+  s.start({ model: 'gemma4:e2b' });
+  assert.throws(() => s.start({ model: 'gemma4:e2b' }), /이미 받고/);
+  st = await until(async () => { const x = await s.status(); assert.equal(x.task.error, null); return x.task.ok && x; }, '설치');
+  assert.equal(st.engine.ready, true); assert.equal(st.installed, 1);
+  assert.equal(st.catalog.find((m) => m.name === 'gemma4:e2b').installed, true);
+
+  s.start({ model: 'none:1b' });
+  st = await until(async () => { const x = await s.status(); return x.task.error && x; }, '오류');
+  assert.match(st.task.error, /찾을 수 없습니다/);
+  s.start({ model: 'slow:1b' });
+  st = await until(async () => { const x = await s.status(); return x.task.done === 50 && x; }, '받는 중');
+  assert.equal(st.task.total, 150);
+  s.cancel();
+  await until(async () => (await s.status()).task === null, '취소');
+
+  s.setAutostart(true); s.setLink({ on: true });
+  st = await until(async () => { const x = await s.status(); return x.link.state === 'ready' && x; }, '연결');
+  assert.equal(st.link.url, 'https://x.ts.net'); assert.equal(st.autostart.on, true);
+  assert.match(readFileSync(linkLog, 'utf8'), /-dir .*home dir\/link -port 4321/);
+  await s.close();
+  await until(async () => /end/.test(readFileSync(linkLog, 'utf8')), '연결 프로그램 종료');
+  await assert.rejects(fetch(`http://127.0.0.1:${port}/api/version`), '앱을 끄면 엔진도 꺼진다');
+
+  s = make(); // 다시 켜면 받아 둔 엔진이 뜨고, 켜 둔 휴대폰 연결도 이어진다
+  await s.boot();
+  await until(async () => { const x = await s.status(); return x.engine.ready && x.link.on && x.link.state === 'ready'; }, '다시 켜기');
+  s.setLink({ logout: true });
+  await until(async () => /logout/.test(readFileSync(linkLog, 'utf8')), '로그아웃');
+  assert.equal((await s.status()).link.on, false);
 });

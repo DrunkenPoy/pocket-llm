@@ -66,9 +66,13 @@
 <dialog id="drawer" aria-label="대화 목록">
   <div class="drawer-head"><strong>포켓LLM</strong><button class="text" id="drawerNew">새 대화</button></div>
   <nav id="convList"></nav>
-  <div class="drawer-foot"><button class="text" id="installBtn" hidden>이 기기에 앱으로 설치</button><button class="text" id="helpBtn">Tailscale 연결 도움말</button></div>
+  <div class="drawer-foot"><button class="text" id="phoneBtn" hidden>휴대폰 연결</button><button class="text" id="getModelBtn" hidden>모델 받기</button><button class="text" id="installBtn" hidden>이 기기에 앱으로 설치</button><button class="text" id="helpBtn">Tailscale 연결 도움말</button></div>
 </dialog>
 <dialog id="sheet"><div id="sheetBody"></div></dialog>
+<dialog id="setup" aria-label="포켓LLM 준비">
+  <button type="button" class="icon" id="setupClose" aria-label="닫기" hidden><svg><use href="#i-close"/></svg></button>
+  <div id="setupBody"></div>
+</dialog>
 <dialog id="viewer" aria-label="사진 크게 보기">
   <div id="viewStage"><img id="viewImg" alt="" draggable="false"></div>
   <div class="view-top"><span id="viewCount"></span><button type="button" class="icon" id="viewClose" aria-label="닫기"><svg><use href="#i-close"/></svg></button></div>
@@ -80,6 +84,7 @@
 <script src="/vendor/purify.js"></script>
 <script src="/vendor/highlight.js"></script>
 <script src="/vendor/katex.js"></script>
+<script src="/vendor/qrcode.js"></script>
 <script type="module" src="/app.js"></script>
 </body>
 </html>
