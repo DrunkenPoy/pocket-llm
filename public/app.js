@@ -1,3 +1,5 @@
+import { mathMarkdown, prepareMath } from './math.js';
+
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
 const icon = (name) => { const t = document.createElement('template'); t.innerHTML = `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`; return t.content.firstChild; };
@@ -113,16 +115,46 @@ marked.use({ tokenizer: { del(src) {
   const m = /^~~(?=[^\s~])([\s\S]*?[^\s~])~~(?!~)/.exec(src);
   if (m) return { type: 'del', raw: m[0], text: m[1], tokens: this.lexer.inlineTokens(m[1]) };
 } } });
+marked.use(mathMarkdown);
+// 수식과 코드 색칠은 위험한 HTML을 걸러 낸 뒤의 화면에 그린다(두 라이브러리가 만드는 HTML은 글자를 스스로 안전하게 바꾼다).
+// 답변이 흐르는 동안 같은 수식과 코드를 80ms마다 다시 그리게 되므로, 한 번 만든 결과를 기억해 둔다.
+const mathCache = new Map(), codeCache = new Map();
+function remember(cache, key, limit, make) {
+  let v = cache.get(key);
+  if (v !== undefined) { cache.delete(key); cache.set(key, v); return v; } // 방금 쓴 것을 맨 뒤로 보내, 오래 안 쓴 것부터 버린다
+  try { v = make(); } catch { v = null; }
+  if (cache.size >= limit) cache.delete(cache.keys().next().value);
+  cache.set(key, v);
+  return v;
+}
+// 그리지 못하는 수식(문법이 틀렸거나 라이브러리를 못 불러왔을 때)은 원래 글자 그대로 둔다.
+function drawMath(n) {
+  const tex = n.dataset.tex, display = n.classList.contains('block');
+  if (!window.katex || !tex || tex.length > 4000) return;
+  // trust: false면 링크나 그림을 넣는 명령을 쓰지 못한다. maxExpand와 maxSize는 끝없이 늘어나는 매크로와 화면을 덮는 상자를 막는다.
+  const html = remember(mathCache, (display ? 'D' : 'I') + tex, 300, () => katex.renderToString(tex, { displayMode: display, throwOnError: true, strict: 'ignore', trust: false, maxExpand: 300, maxSize: 20 }));
+  if (html) { n.innerHTML = html; n.classList.add('ok'); }
+}
+// 언어가 적혀 있고 아는 언어일 때만 색칠한다(언어를 짐작하게 하면 긴 코드에서 느리다).
+function paintCode(code, name) {
+  const text = code.textContent;
+  if (!window.hljs?.getLanguage(name) || text.length > 60000) return;
+  const html = remember(codeCache, name + '\n' + text, 40, () => hljs.highlight(text, { language: name, ignoreIllegals: true }).value);
+  if (html != null) code.innerHTML = html;
+}
 DOMPurify.addHook('afterSanitizeAttributes', (n) => { if (n.tagName === 'A') { n.target = '_blank'; n.rel = 'noopener noreferrer'; } });
 function renderMarkdown(target, text) {
+  prepareMath(text);
   target.innerHTML = DOMPurify.sanitize(marked.parse(text), { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'img', 'svg', 'video', 'audio'], FORBID_ATTR: ['style', 'id'] });
   for (const pre of target.querySelectorAll('pre')) {
     const code = pre.querySelector('code') ?? pre;
-    const lang = /language-([\w+#-]+)/.exec(code.className)?.[1] ?? '코드';
+    const name = /language-([\w+#-]+)/.exec(code.className)?.[1], lang = name ?? '코드';
+    if (name) paintCode(code, name);
     const box = el('div', { className: 'code' });
     pre.replaceWith(box);
     box.append(el('div', { className: 'code-head' }, el('span', { textContent: lang }), el('button', { type: 'button', textContent: '복사', onclick: (e) => copy(code.textContent, e.currentTarget) })), pre);
   }
+  for (const n of target.querySelectorAll('.tex')) drawMath(n);
   for (const t of target.querySelectorAll('table')) { const w = el('div', { className: 'table' }); t.replaceWith(w); w.append(t); }
 }
 async function copy(text, btn) {

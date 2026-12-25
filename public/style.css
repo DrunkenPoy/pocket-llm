@@ -2,11 +2,13 @@
   color-scheme: light dark;
   --bg: #f6f7f4; --raised: #ffffff; --ink: #1c211e; --muted: #626b65; --line: #dde1da;
   --bubble: #e4eae1; --accent: #23694f; --on-accent: #ffffff; --accent-soft: #d8e9df; --code: #ecefe9; --bad: #a63a2a; --warn: #855400;
+  --hl-kw: #7b2fa0; --hl-str: #1e6b3f; --hl-num: #a0470f; --hl-com: #66706a; --hl-fn: #1553b0; --hl-type: #8a5a00;
   --font: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic", "Noto Sans KR", Roboto, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #161917; --raised: #212623; --ink: #e8ece8; --muted: #9aa49d; --line: #333a35;
+    --hl-kw: #cfa3f0; --hl-str: #9fd8a8; --hl-num: #f0a977; --hl-com: #8d978f; --hl-fn: #8ab8f5; --hl-type: #e3c078;
     --bubble: #2b332e; --accent: #7cc9a6; --on-accent: #0f2219; --accent-soft: #24402f; --code: #1f2421; --bad: #f0907f; --warn: #e3b04b;
   }
 }
@@ -96,6 +98,20 @@ details[open] summary::after { transform: rotate(225deg) translate(-2px, -2px); 
 .code-head button { min-height: 40px; padding: 0 10px; }
 .code pre { margin: 0; padding: 2px 14px 14px; overflow-x: auto; }
 .code pre code { background: none; padding: 0; white-space: pre; word-break: normal; overflow-wrap: normal; }
+/* 코드 색칠(highlight.js가 붙이는 이름에 색만 정한다) */
+.hljs-comment, .hljs-quote, .hljs-meta { color: var(--hl-com); }
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-doctag, .hljs-operator { color: var(--hl-kw); }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute, .hljs-char { color: var(--hl-str); }
+.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-deletion, .hljs-link { color: var(--hl-num); }
+.hljs-title, .hljs-section, .hljs-name, .hljs-selector-id, .hljs-selector-class { color: var(--hl-fn); }
+.hljs-type, .hljs-built_in, .hljs-attr, .hljs-variable, .hljs-template-variable, .hljs-property { color: var(--hl-type); }
+.hljs-operator { color: inherit; }
+.hljs-emphasis { font-style: italic; } .hljs-strong, .hljs-section { font-weight: 600; }
+/* 수식(KaTeX). 넓은 수식은 그 줄 안에서 옆으로 민다. 그리지 못한 수식은 원래 글자를 줄바꿈 그대로 보여 준다. */
+.md .katex { font-size: 1.08em; }
+.md .katex-display { margin: 10px 0; padding: 4px 0; overflow-x: auto; overflow-y: hidden; }
+.md div.tex { margin: 0 0 14px; }
+.md .tex:not(.ok) { white-space: pre-wrap; }
 .table { overflow-x: auto; } .md table { border-collapse: collapse; font-size: 15px; }
 .md th, .md td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); text-align: left; min-width: 72px; vertical-align: top; }
 

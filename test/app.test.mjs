@@ -16,6 +16,8 @@ import { zipSync, strToU8 } from 'fflate';
 import CFB from 'cfb';
 import { extractFile, FileError } from '../lib/extract.mjs';
 import { estTokens, fitChars, attachBudget, extractFiles } from '../lib/files.mjs';
+import { Marked } from 'marked';
+import { mathMarkdown, prepareMath } from '../public/math.js';
 
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -252,6 +254,19 @@ test('접근 제한: 허용된 주소와 같은 출처만', async (t) => {
   assert.match(page.headers.get('content-security-policy'), /default-src 'self'/);
   assert.match(await page.text(), /포켓LLM/);
   assert.equal((await fetch(base + '/vendor/marked.js')).status, 200);
+  // 화면이 쓰는 라이브러리와 수식 글꼴. 글꼴은 정해진 이름만 내준다.
+  for (const [path, type] of [['/vendor/highlight.js', 'text/javascript; charset=utf-8'], ['/vendor/katex.js', 'text/javascript; charset=utf-8'], ['/vendor/katex.css', 'text/css; charset=utf-8'], ['/math.js', 'text/javascript; charset=utf-8'], ['/vendor/fonts/KaTeX_Main-Regular.woff2', 'font/woff2']]) {
+    const r = await fetch(base + path);
+    assert.deepEqual([path, r.status, r.headers.get('content-type')], [path, 200, type]);
+    assert.ok((await r.arrayBuffer()).byteLength > 1000, path);
+    // 바뀌지 않았으면 다시 보내지 않는다
+    const again = await fetch(base + path, { headers: { 'if-none-match': r.headers.get('etag') } });
+    assert.deepEqual([path, again.status, (await again.arrayBuffer()).byteLength], [path, 304, 0]);
+    assert.equal((await fetch(base + path, { headers: { 'if-none-match': '"old"' } })).status, 200);
+  }
+  for (const path of ['/vendor/fonts/KaTeX_Main-Regular.ttf', '/vendor/fonts/nope.woff2', '/vendor/fonts/KaTeX_..%2F..%2F..%2Fpackage.woff2', '/vendor/fonts/%2e%2e/katex.min.js', '/vendor/katex.min.js', '/vendor/fonts/']) {
+    assert.equal((await fetch(base + path)).status, 404, path);
+  }
 });
 
 test('서버가 꺼졌다 켜지면 만들던 답변은 중단으로 표시한다', () => {
@@ -932,4 +947,43 @@ test('예전에 만든 DB: 한 줄로 이어진 대화를 그대로 읽고, 그 
     assert.deepEqual(s.listMessages('c1').map((m) => m.content), ['질문1', '답1', '질문2', '답2']);
     s.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('수식 찾기: 수식만 떼어 내고, 금액·코드·닫히지 않은 표시는 그대로 둔다', () => {
+  const md = new Marked(mathMarkdown);
+  const render = (text) => { prepareMath(text); return md.parse(text); };
+  const found = (text) => [...render(text).matchAll(/<(div|span) class="tex( block)?" data-tex="([^"]*)">/g)].map((m) => [m[1], !!m[2], m[3].replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n))]);
+
+  assert.deepEqual(found('질량과 에너지는 $E = mc^2$ 이고 \\(a_1 + b_2\\) 이다.'), [['span', false, 'E = mc^2'], ['span', false, 'a_1 + b_2']]);
+  assert.deepEqual(found('$a_1 * b_2 * c_3$ 와 $x_i$'), [['span', false, 'a_1 * b_2 * c_3'], ['span', false, 'x_i']], '수식 안의 _ 와 * 는 강조로 바뀌지 않는다');
+  assert.doesNotMatch(render('$a_1 * b_2 * c_3$'), /<em>/);
+  assert.match(render('수식 밖의 *강조*와 $x$'), /<em>강조<\/em>/);
+
+  // 따로 서 있는 수식
+  assert.deepEqual(found('따라서\n$$\nx = a\n- b\n+ c\n$$\n이다.'), [['div', true, 'x = a\n- b\n+ c']], '수식 안의 줄이 목록으로 바뀌지 않는다');
+  assert.doesNotMatch(render('따라서\n$$\nx = a\n- b\n$$\n이다.'), /<li>/);
+  assert.deepEqual(found('\\[ \\sum_{i=1}^n i = \\frac{n(n+1)}{2} \\]'), [['div', true, '\\sum_{i=1}^n i = \\frac{n(n+1)}{2}']]);
+  assert.deepEqual(found('값은 $$x^2$$ 이다'), [['span', true, 'x^2']], '문장 안의 $$는 문단을 끊지 않는다');
+  assert.deepEqual(found('- 항목 $x$\n- 둘째\n  $$\n  y^2\n  $$\n\n> 인용 \\(z\\)'), [['span', false, 'x'], ['div', true, 'y^2'], ['span', false, 'z']]);
+  assert.deepEqual(found('$$\n\\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned}\n$$'), [['div', true, '\\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned}']], '줄바꿈 표시(\\\\)가 사라지지 않는다');
+
+  // 수식이 아닌 것
+  for (const text of ['커피는 $5이고 케이크는 $10입니다.', '가격: $5, $10, $15', '\\$5와 \\$6', '`$x$` 와 `\\(y\\)`', '```\n$$\nx\n$$\n```', '    $$\n    x\n    $$', '$ x$ 그리고 $y $', '$$ 닫지 않음', '\\( 닫지 않음', '$$\n첫 문단\n\n둘째 문단\n$$', '$$$$', '빈 $$ $$ 수식']) {
+    assert.deepEqual(found(text), [], text);
+  }
+  assert.match(render('\\$5와 \\$6'), /<p>\$5와 \$6<\/p>/);
+  assert.match(render('`$x$`'), /<code>\$x\$<\/code>/);
+  assert.deepEqual(found('$5, 그리고 $x$'), [['span', false, 'x']]);
+
+  // 그리지 못할 때 보여 줄 원래 글자와, 속성 안의 글자는 HTML로 해석되지 않게 바꿔 둔다
+  const risky = render('$a<b \\text{"x"} <img src=x onerror=alert(1)>$');
+  assert.doesNotMatch(risky, /<img/);
+  assert.match(risky, /data-tex="a&#60;b \\text\{&#34;x&#34;\} &#60;img src=x onerror=alert\(1\)&#62;">\$a&#60;b/);
+
+  // 닫히지 않은 표시가 아주 많아도 금방 끝난다
+  for (const text of ['\\['.repeat(40000), '$$ a\n'.repeat(30000), '$a '.repeat(50000), '*a* $'.repeat(30000), '\\( x\n'.repeat(30000) + '\n\\)', '$'.repeat(100000)]) {
+    const t0 = performance.now();
+    render(text);
+    assert.ok(performance.now() - t0 < 1500, `${text.slice(0, 12)}… ${Math.round(performance.now() - t0)}ms`);
+  }
 });

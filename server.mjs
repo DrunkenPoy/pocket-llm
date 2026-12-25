@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import net from 'node:net';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,11 +12,16 @@ import { readMemory, modelFit, neededFor } from './lib/memory.mjs';
 import { extractFiles, estTokens, attachBudget, planFiles, MAX_FILES, MAX_FILE_BYTES } from './lib/files.mjs';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
 const VENDOR = {
   '/vendor/marked.js': 'node_modules/marked/lib/marked.umd.js',
   '/vendor/purify.js': 'node_modules/dompurify/dist/purify.min.js',
+  '/vendor/highlight.js': 'node_modules/@highlightjs/cdn-assets/highlight.min.js', // 코드 색칠
+  '/vendor/katex.js': 'node_modules/katex/dist/katex.min.js', // 수식
+  '/vendor/katex.css': 'node_modules/katex/dist/katex.min.css',
 };
+// 수식 글꼴. katex.css가 fonts/…로 부른다. 정해진 이름 꼴만 받는다.
+const KATEX_FONT = /^\/vendor\/fonts\/(KaTeX_[A-Za-z0-9-]+\.woff2)$/;
 const MAX_BODY = 40 * 1024 * 1024;
 const PREVIEW_CHARS = 20000; // 읽은 내용 보기에서 한 번에 보여 주는 글자 수
 const IMAGE_TYPES = ['image/jpeg', 'image/png'];
@@ -260,10 +265,16 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
     }
     if (req.method === 'GET' && !path.startsWith('/api/')) {
       const rel = path === '/' ? '/index.html' : path;
-      if (VENDOR[rel] || /^\/[\w-]+\.\w+$/.test(rel)) {
+      const font = KATEX_FONT.exec(rel);
+      const file = VENDOR[rel] ?? (font ? `node_modules/katex/dist/fonts/${font[1]}` : /^\/[\w-]+\.\w+$/.test(rel) ? 'public' + rel : null);
+      if (file) {
         try {
-          const data = await readFile(join(ROOT, VENDOR[rel] ?? 'public' + rel));
-          res.writeHead(200, { 'content-type': TYPES[extname(rel)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+          const full = join(ROOT, file), info = await stat(full);
+          // 바뀌지 않은 파일은 다시 보내지 않는다(304). 화면이 쓰는 라이브러리가 수백 KB라서, 열 때마다 다시 받으면 휴대폰에서 느리다.
+          const head = { etag: `"${info.size.toString(36)}-${Math.round(info.mtimeMs).toString(36)}"`, 'cache-control': 'no-cache' };
+          if (req.headers['if-none-match'] === head.etag) { res.writeHead(304, head); return res.end(); }
+          const data = await readFile(full);
+          res.writeHead(200, { ...head, 'content-type': TYPES[extname(rel)] ?? 'application/octet-stream' });
           return res.end(data);
         } catch (e) { if (e.code !== 'ENOENT') throw e; }
       }
