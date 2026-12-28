@@ -34,10 +34,19 @@ const MAX_INSTRUCTIONS = 1500; // 내 지시문 글자 수. 모든 답변에 함
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
-export function hostAllowed(host) {
-  let name;
-  try { name = new URL('http://' + host).hostname; } catch { return false; }
-  return name === 'localhost' || name === '127.0.0.1' || name.endsWith('.ts.net');
+// 요청에 적힌 주소(Host)를 정해진 꼴로만 읽는다: localhost, 127.0.0.1, ….ts.net(포트는 있어도 된다). 그 밖의 것은 null.
+// 주소 풀이 함수에 맡기면 'x.ts.net@localhost' 같은 것이 localhost로 읽힌다.
+const HOST = /^(localhost|127\.0\.0\.1|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net)(?::(\d{1,5}))?$/;
+export function parseHost(host) {
+  const m = HOST.exec(String(host ?? '').toLowerCase());
+  return m ? { name: m[1], port: m[2] ? Number(m[2]) : null, local: m[1] === 'localhost' || m[1] === '127.0.0.1' } : null;
+}
+// ports: 이 서버가 열어 둔 포트들. 테일넷 이름(….ts.net)으로 온 요청은 Tailscale이 넘겨준 것이어야 하는데, 그런 요청의 주소에는
+// 바깥 포트(보통 443이라 생략)가 적힌다. 이 서버의 포트가 적혀 있으면 브라우저가 이 컴퓨터의 포트에 바로 붙은 것이다:
+// 네트워크의 주소 풀이(DNS)를 속여 아무 ts.net 이름을 이 컴퓨터로 돌린 페이지가 대화를 읽으려는 경우라서 받지 않는다.
+export function hostAllowed(host, ports = []) {
+  const h = parseHost(host);
+  return !!h && (h.local || !ports.includes(h.port ?? 80));
 }
 
 // 서버가 도는 컴퓨터에서 직접 연 요청인지. 설치와 연결 설정, 백업 설정은 이때만 바꿀 수 있다.
@@ -48,8 +57,7 @@ export function hostAllowed(host) {
 // tailnet.sh는 tailscaled가 그 문에만 붙을 수 있게 막는다.
 export function isLocal(req) {
   if (req.far) return false;
-  const name = URL.parse('http://' + req.headers.host)?.hostname;
-  return (name === 'localhost' || name === '127.0.0.1') && !req.headers['x-forwarded-for'] && !req.headers['tailscale-user-login'];
+  return !!parseHost(req.headers.host)?.local && !req.headers['x-forwarded-for'] && !req.headers['tailscale-user-login'];
 }
 
 // defaultModel: 처음 여는 기기에서 골라 둘 모델(DEFAULT_MODEL). 없거나 설치되어 있지 않으면 Ollama가 알려 주는 첫 모델을 쓴다.
@@ -303,7 +311,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
     res.setHeader('cross-origin-opener-policy', 'same-origin');
     res.setHeader('content-security-policy', "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     // 다른 웹사이트가 이 서버를 몰래 호출하거나(DNS 리바인딩, CSRF), Funnel로 인터넷에 공개되는 것을 막는다.
-    if (!hostAllowed(req.headers.host ?? '')) throw new HttpError(403, '허용되지 않은 주소입니다.');
+    if (!hostAllowed(req.headers.host, [server.address()?.port, far.address()?.port])) throw new HttpError(403, '허용되지 않은 주소입니다.');
     if (req.headers['tailscale-funnel-request']) throw new HttpError(403, '인터넷 공개(Funnel) 접속은 막혀 있습니다.');
     if (req.method !== 'GET' && req.headers.origin && URL.parse(req.headers.origin)?.host !== req.headers.host) throw new HttpError(403, '허용되지 않은 요청입니다.');
 
@@ -382,6 +390,8 @@ const sameFile = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.
 const isMain = import.meta.main ?? (!!process.argv[1] && sameFile(import.meta.url, pathToFileURL(realpathSync(process.argv[1])).href));
 if (isMain) {
   const app = process.env.POCKET_HOME; // 설치 앱(desktop/)이 띄웠을 때만 있다
+  // 대화 파일과 백업은 이 계정만 읽게 만든다(같은 컴퓨터의 다른 계정이 파일을 직접 열지 못하게). 윈도우와 exFAT 같은 디스크에는 해당이 없다.
+  if (process.platform !== 'win32') process.umask(0o077);
   // 코드와 데이터를 외장 드라이브에 둘 수 있다. 드라이브가 빠지면 종료해서, 다시 연결됐을 때 새로 시작되게 한다(scripts/service.sh).
   // 파일을 여는 방식으로 확인하지 않는다: macOS의 접근 허용 확인에 걸리면 서버 전체가 멈출 수 있다.
   setInterval(() => {

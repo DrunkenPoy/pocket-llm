@@ -92,7 +92,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             switch m["type"] as? String {
             case "ready":
-                page = (m["url"] as? String).flatMap { URL(string: $0) }
+                // 서버가 알려 준 주소는 이 컴퓨터의 것(http://localhost:번호)일 때만 받는다.
+                guard let u = (m["url"] as? String).flatMap({ URL(string: $0) }), u.scheme == "http", u.host == "localhost", u.port != nil, u.user == nil else { break }
+                page = u
                 stateItem.title = "켜져 있음"
                 openItem.isEnabled = true
                 if wantOpen { wantOpen = false; openPage() }

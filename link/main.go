@@ -98,9 +98,10 @@ func main() {
 		log.Fatal(err)
 	}
 	if plain, err := srv.Listen("tcp", ":80"); err == nil {
-		go http.Serve(plain, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirect := &http.Server{ReadHeaderTimeout: 20 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "https://"+domain+r.URL.RequestURI(), http.StatusFound)
-		}))
+		})}
+		go redirect.Serve(plain)
 	}
 	whois := func(ctx context.Context, addr string) (tailcfg.UserID, error) {
 		who, err := lc.WhoIs(ctx, addr)

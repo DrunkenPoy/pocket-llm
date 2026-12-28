@@ -8,6 +8,8 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/pocketllm.log"
 DOMAIN="gui/$(id -u)"
 PORT="${PORT:-8787}"
+case "$PORT" in ''|*[!0-9]*) echo "PORT는 숫자여야 합니다."; exit 2 ;; esac
+case "${REMOTE_PORT:-0}" in *[!0-9]*) echo "REMOTE_PORT는 숫자여야 합니다."; exit 2 ;; esac
 # plist(XML)에 넣을 글자를 안전하게 바꾼다. 폴더 이름에 &나 <가 있어도 깨지지 않게 한다.
 xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 

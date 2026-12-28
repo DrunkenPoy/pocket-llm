@@ -146,9 +146,16 @@ function paintCode(code, name) {
   if (html != null) code.innerHTML = html;
 }
 DOMPurify.addHook('afterSanitizeAttributes', (n) => { if (n.tagName === 'A') { n.target = '_blank'; n.rel = 'noopener noreferrer'; } });
+// class는 이 화면이 쓰는 것(수식 자리, 코드 언어)만 남긴다. 답변이 앱의 모양을 흉내 내지 못하게 한다.
+DOMPurify.addHook('uponSanitizeAttribute', (n, data) => {
+  if (data.attrName === 'class') data.attrValue = data.attrValue.split(/\s+/).filter((c) => c === 'tex' || c === 'block' || /^language-[\w+#-]+$/.test(c)).join(' ');
+});
+// 바깥 주소를 불러올 수 있는 태그와 속성은 CSP가 막아 주지만, 여기서도 뺀다.
+const FORBID_TAGS = ['style', 'form', 'input', 'button', 'textarea', 'select', 'option', 'optgroup', 'datalist', 'fieldset', 'legend', 'label', 'img', 'picture', 'source', 'track', 'map', 'area', 'svg', 'video', 'audio', 'canvas', 'dialog', 'template', 'marquee'];
+const FORBID_ATTR = ['style', 'id', 'name', 'background', 'src', 'srcset', 'poster'];
 function renderMarkdown(target, text) {
   prepareMath(text);
-  target.innerHTML = DOMPurify.sanitize(marked.parse(text), { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'img', 'svg', 'video', 'audio'], FORBID_ATTR: ['style', 'id'] });
+  target.innerHTML = DOMPurify.sanitize(marked.parse(text), { USE_PROFILES: { html: true }, FORBID_TAGS, FORBID_ATTR });
   for (const pre of target.querySelectorAll('pre')) {
     const code = pre.querySelector('code') ?? pre;
     const name = /language-([\w+#-]+)/.exec(code.className)?.[1], lang = name ?? '코드';

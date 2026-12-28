@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync, renameSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readMemory } from '../lib/memory.mjs';
@@ -19,12 +19,12 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, chmodSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { parseResults, isPublicAddress, fetchPublic, htmlToText, cleanQuery } from '../lib/search.mjs';
-import { deflateRawSync } from 'node:zlib';
+import { parseResults, isPublicAddress, fetchPublic, readBody, htmlToText, cleanQuery } from '../lib/search.mjs';
+import { deflateRawSync, gzipSync, brotliCompressSync, constants as zc } from 'node:zlib';
 import { zipSync, strToU8 } from 'fflate';
 import CFB from 'cfb';
 import { extractFile, FileError } from '../lib/extract.mjs';
-import { estTokens, fitChars, attachBudget, extractFiles } from '../lib/files.mjs';
+import { estTokens, fitChars, attachBudget, extractFiles, extractLoad } from '../lib/files.mjs';
 import { Marked } from 'marked';
 import { mathMarkdown, prepareMath } from '../public/math.js';
 
@@ -1014,6 +1014,8 @@ test('준비: 이 컴퓨터에서 연 요청만 설정을 바꿀 수 있다', as
     assert.equal((await api('/setup/start', 'POST', { model: 'a:1b' }, h)).status, 403);
   }
   assert.equal((await api('/setup/start', 'POST', { model: '../x y' })).status, 400);
+  // 받는 곳(다른 서버의 주소)을 이름에 적을 수 없다
+  for (const model of ['registry.example.com/ns/payload:latest', 'example.com:5000/ns/m', 'a/b/c']) assert.equal((await api('/setup/start', 'POST', { model })).status, 400, model);
   assert.equal((await api('/setup/link', 'POST', { on: true })).status, 400);
 });
 
@@ -1157,6 +1159,83 @@ test('보안: 다른 기기용 문으로 들어온 요청은 주소 이름을 �
   const p2 = await listen(both.app.far); t.after(() => { both.app.far.closeAllConnections(); both.app.far.close(); });
   assert.equal((await both.api('/setup/phone')).body.serve, p2); // 화면의 안내도 다른 기기용 포트를 알려 준다
   assert.deepEqual(asked, [[p2, both.app.server.address().port]]);
+});
+
+test('보안: 꾸민 주소 이름과, 테일넷 이름으로 이 컴퓨터의 포트에 바로 붙은 요청은 받지 않는다', async (t) => {
+  // 주소 이름은 정해진 꼴만 읽는다.
+  for (const h of ['x.ts.net@localhost', 'localhost#.ts.net', 'localhost.evil.com', 'a b.ts.net', 'mac.ts.net:99999x', 'mac.ts.net:', '.ts.net', '[::1]:8787', undefined]) assert.equal(hostAllowed(h), false, String(h));
+  // Tailscale이 넘겨준 요청의 주소에는 바깥 포트가 적힌다(443은 생략). 이 서버의 포트가 적혀 있으면 브라우저가 이 컴퓨터에 바로 붙은 것이다:
+  // 주소 풀이(DNS)를 속여 ts.net 이름을 이 컴퓨터로 돌린 페이지.
+  assert.deepEqual([['mac.tail1234.ts.net', [8787, 8788]], ['mac.tail1234.ts.net:8443', [8787, 8788]], ['localhost:8787', [8787]], ['MAC.Tail1234.TS.net', [8787]]].map(([h, p]) => hostAllowed(h, p)), [true, true, true, true]);
+  assert.deepEqual([['mac.tail1234.ts.net:8787', [8787, 8788]], ['mac.tail1234.ts.net:8788', [8787, 8788]], ['mac.tail1234.ts.net', [80]]].map(([h, p]) => hostAllowed(h, p)), [false, false, false]);
+  const { app } = await setup(t);
+  const port = app.server.address().port, farPort = await listen(app.far); t.after(() => { app.far.closeAllConnections(); app.far.close(); });
+  const ask = (to, host, path = '/api/conversations') => new Promise((resolve, reject) => http.get({ host: '127.0.0.1', port: to, path, headers: { host } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject));
+  assert.deepEqual([await ask(port, 'mac.tail1234.ts.net'), await ask(farPort, 'mac.tail1234.ts.net'), await ask(port, `localhost:${port}`)], [200, 200, 200]);
+  for (const [to, host] of [[port, `mac.tail1234.ts.net:${port}`], [farPort, `mac.tail1234.ts.net:${farPort}`], [port, `mac.tail1234.ts.net:${farPort}`], [port, 'x.ts.net@localhost'], [port, 'localhost#.ts.net']]) assert.equal(await ask(to, host), 403, host);
+  // 꾸민 이름으로는 이 컴퓨터에서 연 요청이 되지 못한다.
+  assert.equal(await ask(port, 'x.ts.net@localhost', '/api/setup'), 403);
+});
+
+test('보안: 압축 폭탄 페이지는 한도에서 끊고 더 풀지 않는다', async (t) => {
+  // 8MB가 몇 KB로 줄어든 응답. 한도를 넘은 뒤에도 계속 풀면서 그때마다 전체를 다시 이어 붙이면 수백 MB를 쓴다(고치기 전: 8MB에 650MB).
+  const big = Buffer.alloc(8 * 2 ** 20, 'a');
+  const bodies = { gzip: gzipSync(big), br: brotliCompressSync(big, { params: { [zc.BROTLI_PARAM_QUALITY]: 4 } }) };
+  assert.ok(bodies.gzip.length < 20000 && bodies.br.length < 20000);
+  const srv = http.createServer((req, res) => { const enc = req.url.slice(1); res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': enc }); res.end(bodies[enc]); });
+  const port = await listen(srv); t.after(() => { srv.closeAllConnections(); srv.close(); });
+  for (const enc of ['gzip', 'br']) {
+    const before = process.memoryUsage.rss();
+    const { res, out } = await new Promise((resolve, reject) => { const req = http.get(`http://127.0.0.1:${port}/${enc}`, (res) => resolve({ res, out: readBody(res, 1_500_000, () => req.destroy()) })).on('error', reject); });
+    const r = await out;
+    assert.deepEqual([r.status, r.text.length], [200, 1_500_000], enc);
+    await sleep(300);
+    assert.equal(res.destroyed, true, enc);
+    const grew = process.memoryUsage.rss() - before;
+    assert.ok(grew < 200e6, `${enc}: 메모리가 ${Math.round(grew / 1e6)}MB 늘었다`);
+  }
+  // 한도 안의 응답은 그대로 읽는다.
+  const small = gzipSync(Buffer.from('<p>안녕</p>'));
+  const s2 = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-encoding': 'gzip' }); res.end(small); });
+  const p2 = await listen(s2); t.after(() => { s2.closeAllConnections(); s2.close(); });
+  const ok = await new Promise((resolve, reject) => http.get(`http://127.0.0.1:${p2}/`, (res) => resolve(readBody(res, 1_500_000))).on('error', reject));
+  assert.equal(ok.text, '<p>안녕</p>');
+});
+
+test('보안: 닫히지 않은 긴 태그가 든 문서도 금방 읽는다', async () => {
+  // 태그 이름이 끝나는 자리를 못박지 않으면 글 길이의 제곱으로 느려진다(고치기 전: 8만 자에 1.4초, 40만 자면 30초 넘게).
+  const xml = (junk) => `<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>앞 글</w:t></w:r></w:p>${junk}<w:p><w:r><w:t>뒤 글</w:t></w:r></w:p></w:body></w:document>`;
+  for (const junk of ['<' + 'a'.repeat(4e5), '<w:' + 'a'.repeat(4e5), ('<' + 'a'.repeat(2000)).repeat(200), '<a ' + 'b'.repeat(4e5), '<a' + ' b="c"'.repeat(6e4)]) {
+    const r = await quick('닫히지 않은 태그', () => read('a.docx', zip({ 'word/document.xml': xml(junk) })), 1500);
+    assert.match(r.text, /앞 글/);
+    assert.match(r.text, /뒤 글/);
+  }
+});
+
+test('보안: 파일 읽기는 한꺼번에 둘까지만 하고, 기다리는 줄이 차면 거절한다', async () => {
+  const one = () => extractFiles([{ name: 'a.txt', data: Buffer.from('글') }]);
+  const all = Array.from({ length: 10 }, one); // 둘은 바로 읽고 여덟은 차례를 기다린다
+  await assert.rejects(one(), /지금 읽고 있는 파일이 많습니다/);
+  assert.deepEqual(extractLoad(), { running: 2, waiting: 8 });
+  assert.deepEqual((await Promise.all(all)).map((r) => r[0].text), Array(10).fill('글'));
+  assert.deepEqual(extractLoad(), { running: 0, waiting: 0 });
+  // 읽다가 실패해도 자리를 돌려준다.
+  await assert.rejects(extractFiles([{ name: 'a.txt', data: Buffer.from('x') }], { timeout: 0 }), /너무 오래 걸려/);
+  assert.deepEqual(extractLoad(), { running: 0, waiting: 0 });
+});
+
+test('보안: 대화 파일과 백업은 이 계정만 읽게 만든다', { skip: process.platform === 'win32' && '윈도우에는 이런 권한이 없다' }, async (t) => {
+  const dir = mkdtempSync(join(os.tmpdir(), 'pocket-mode-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'pocket.db'), mode = (f) => (statSync(f).mode & 0o777).toString(8);
+  // 예전 버전이 누구나 읽을 수 있게 만들어 둔 파일도 열 때 고친다.
+  openStore(dbPath).close(); chmodSync(dbPath, 0o644);
+  const store = openStore(dbPath); t.after(() => { try { store.close(); } catch { /* 이미 닫음 */ } });
+  store.createConversation({ title: '대화', model: 'm', think: null, webSearch: false });
+  assert.equal(mode(dbPath), '600');
+  for (const f of [dbPath + '-wal', dbPath + '-shm']) if (existsSync(f)) assert.equal(mode(f), '600', f);
+  const b = createBackup({ dbPath, now: () => new Date(2026, 0, 1, 9), log: () => {} });
+  assert.equal((await b.makeNow()).made, true);
+  assert.deepEqual(readdirSync(join(dir, 'backups')).map((f) => mode(join(dir, 'backups', f))), ['600']);
 });
 
 test('휴대폰에서 열 주소: 이 컴퓨터에서 연 화면에만 알려 준다', async (t) => {
