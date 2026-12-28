@@ -45,13 +45,9 @@ export const mathMarkdown = { extensions: [
     name: 'mathBlock', level: 'block',
     start(src) {
       if (!state.on || state.budget <= 0 || state.fails > 200) return;
-      let best = -1;
-      for (const mark of ['$$', '\\[']) {
-        for (let i = src.indexOf(mark); i >= 0 && (best < 0 || i < best); i = src.indexOf(mark, i + 2)) {
-          const line = src.lastIndexOf('\n', i) + 1;
-          if (i - line <= 3 && !src.slice(line, i).trim()) { best = line; break; }
-        }
-      }
+      // 한 번에 훑는다. 표시마다 줄의 처음을 거꾸로 찾으면, 한 줄에 표시가 수만 개일 때 글 길이의 제곱만큼 느려진다.
+      const m = /(^|\n)[^\S\n]{0,3}(?=\$\$|\\\[)/.exec(src);
+      const best = m ? m.index + m[1].length : -1;
       state.budget -= best < 0 ? src.length : best;
       return best < 0 ? undefined : best;
     },

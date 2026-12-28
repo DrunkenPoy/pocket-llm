@@ -991,7 +991,7 @@ test('수식 찾기: 수식만 떼어 내고, 금액·코드·닫히지 않은 �
   assert.match(risky, /data-tex="a&#60;b \\text\{&#34;x&#34;\} &#60;img src=x onerror=alert\(1\)&#62;">\$a&#60;b/);
 
   // 닫히지 않은 표시가 아주 많아도 금방 끝난다
-  for (const text of ['\\['.repeat(40000), '$$ a\n'.repeat(30000), '$a '.repeat(50000), '*a* $'.repeat(30000), '\\( x\n'.repeat(30000) + '\n\\)', '$'.repeat(100000)]) {
+  for (const text of ['\\['.repeat(40000), 'a $$'.repeat(40000), '$$ a\n'.repeat(30000), '$a '.repeat(50000), '*a* $'.repeat(30000), '\\( x\n'.repeat(30000) + '\n\\)', '$'.repeat(100000)]) {
     const t0 = performance.now();
     render(text);
     assert.ok(performance.now() - t0 < 1500, `${text.slice(0, 12)}… ${Math.round(performance.now() - t0)}ms`);
