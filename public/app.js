@@ -12,6 +12,13 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 // 서버가 도는 컴퓨터를 부르는 말. 서버가 알려 준 것을 기억해 두었다가, 연결이 안 될 때의 안내에도 쓴다.
 const HOSTS = { darwin: '맥', win32: 'PC' };
 const host = () => HOSTS[store.get('platform')] ?? '컴퓨터';
+// 이 기기의 이름(처음 열 때 지어 둔다). 서버는 질문을 보낸 기기에 답변 알림을 보낸다.
+let device = null;
+const deviceId = () => device ??= (() => {
+  let d = store.get('device');
+  if (!/^[\w-]{8,64}$/.test(d ?? '')) { d = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); store.set('device', d); }
+  return d;
+})();
 // 조회 요청 보내기. 앱이 뒤에 있는 사이 연결이 조용히 죽어 있으면, 브라우저는 그 죽은 연결에 다시 보내고 답을 기다리기만 한다.
 // 크롬은 10초 넘게 조용하던 연결에 새 요청이 실릴 때에만 연결이 살아 있는지 확인하고, 10초 안에 답이 없으면 연결을 버린 뒤
 // 기다리던 요청들을 새 연결로 다시 보내 준다. 그래서 첫 요청은 끊지 않고 두고, 그 확인이 되도록 일찍 시작되게 2.5초마다 하나씩 더 보낸다
@@ -50,7 +57,7 @@ async function api(path, { method = 'GET', body } = {}) {
   // 보내기는 파일을 올리느라 오래 걸릴 수 있어 끊지 않는다.
   const isGet = method === 'GET', slow = isGet && setTimeout(() => { if (Date.now() < wakeUntil && $('offline').hidden) { rejoining = true; notice(rejoinText()); } else offline(true); }, 3500);
   try {
-    res = isGet ? await get('/api' + path) : await fetch('/api' + path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
+    res = isGet ? await get('/api' + path) : await fetch('/api' + path, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), 'x-pocket-device': deviceId() }, body: body && JSON.stringify(body) });
   } catch { throw Object.assign(new Error(`${host()}에 연결할 수 없습니다.`), { offline: true }); } finally { clearTimeout(slow); }
   if (!$('offline').hidden) offline(false);
   if (rejoining) { rejoining = false; notice(); }
@@ -907,7 +914,8 @@ const settingsSheet = attempt(async () => {
   openSheet(title(),
     option('내 지시문', st.instructions ? oneLine(st.instructions) : '모든 대화에 적용할 지시를 적어 둡니다', false, () => instructionsSheet(st)),
     option('답변 알림', notifyNote(), notifyOn(), toggleNotify),
-    option('대화 백업', backupNote(bk), false, () => backupSheet(bk)));
+    option('대화 백업', backupNote(bk), false, () => backupSheet(bk)),
+    pushCan() && notifyCan() && el('p', { className: 'hint', textContent: `답변 알림은 브라우저 회사(구글, 애플 등)의 알림 서버를 거쳐 옵니다. 어느 대화인지(제목)만 이 기기에서만 풀 수 있게 암호화해 보내고, 답변 내용은 보내지 않습니다.` }));
 });
 $('settingsBtn').onclick = () => { $('drawer').close(); settingsSheet(); };
 
@@ -929,14 +937,43 @@ function instructionsSheet(st) {
 }
 
 // 답변 알림: 답변이 끝났을 때 이 화면을 보고 있지 않으면 기기의 알림으로 알려 준다. 기기마다 따로 켠다.
-// 바깥 서버를 거치는 푸시는 쓰지 않는다. 그래서 앱이 뒤에 열려 있는 동안에만 알릴 수 있다(휴대폰이 앱을 재워 버리면 알리지 못한다).
+// 휴대폰은 앱을 뒤로 보내면 곧 재워 버려서 화면 혼자서는 알릴 수 없다. 그래서 브라우저의 푸시를 쓴다: 브라우저에서 알림 주소를 받아
+// 서버에 등록해 두면, 서버가 답변이 끝났을 때 브라우저 회사의 알림 서버를 거쳐 이 기기를 깨운다(lib/push.mjs, sw.js의 push).
+// 푸시를 쓸 수 없는 브라우저에서는 전처럼 앱이 뒤에 열려 있는 동안에만 화면이 직접 알린다.
 const notifyCan = () => 'Notification' in window;
 const notifyOn = () => notifyCan() && store.get('notify') === '1' && Notification.permission === 'granted';
 function notifyNote() {
   if (!notifyCan()) return DEVICE === 'ios' ? '아이폰은 홈 화면에 추가한 앱에서만 쓸 수 있습니다' : '이 브라우저에서는 쓸 수 없습니다';
   if (Notification.permission === 'denied') return '브라우저 설정에서 이 사이트의 알림이 막혀 있습니다. 허용한 뒤 다시 눌러 주세요';
-  return notifyOn() ? '켜짐 · 이 기기에서, 앱을 보고 있지 않을 때 알립니다' : '꺼짐 · 답변이 끝나면 이 기기에 알립니다';
+  if (!notifyOn()) return '꺼짐 · 답변이 끝나면 이 기기에 알립니다';
+  return store.get('push') === '1' ? '켜짐 · 앱을 닫아 두어도 이 기기에 알립니다' : '켜짐 · 앱이 뒤에 열려 있는 동안에만 알립니다';
 }
+const pushCan = () => 'PushManager' in window && 'serviceWorker' in navigator;
+const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('시간 초과')), ms))]);
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+// 브라우저에서 알림 주소를 받아 서버에 등록한다. hello: 확인 알림을 실제 푸시로 보내 달라고 한다. 푸시로 알릴 수 있게 됐으면 true.
+async function pushOn(hello = false) {
+  if (!pushCan()) return false;
+  try {
+    const reg = await within(navigator.serviceWorker.ready, 3000);
+    const { key } = await api('/push');
+    let sub = await reg.pushManager.getSubscription();
+    // 다른 서버의 열쇠로 받아 둔 주소면 버리고 새로 받는다(서버를 옮겼거나 대화 파일을 새로 만들었을 때)
+    const theirs = sub?.options?.applicationServerKey;
+    if (sub && theirs && b64u(theirs) !== key) { await sub.unsubscribe(); sub = null; }
+    sub ??= await within(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(key) }), 15000);
+    const r = await api('/push/on', { method: 'POST', body: { device: deviceId(), subscription: sub.toJSON(), hello } });
+    return !hello || r.sent === 'sent';
+  } catch { return false; }
+}
+async function pushOff() {
+  store.set('push', null);
+  try { const reg = await within(navigator.serviceWorker.ready, 3000); await (await reg.pushManager.getSubscription())?.unsubscribe(); } catch { /* 받아 둔 주소가 없다 */ }
+  api('/push/off', { method: 'POST', body: { device: deviceId() } }).catch(() => {});
+}
+// 알림을 켜 둔 기기는 열 때마다 서버에 다시 등록한다(서버가 주소를 잃었거나 브라우저가 주소를 바꿨을 수 있다).
+const pushKeep = () => { if (notifyOn()) pushOn().then((ok) => store.set('push', ok ? '1' : null)); };
 async function showNote(title, body, tag, data = {}) {
   const opts = { body, tag, icon: '/icon-192.png', data };
   try { // 안드로이드는 서비스 워커를 거쳐야만 알림을 띄울 수 있다
@@ -945,12 +982,25 @@ async function showNote(title, body, tag, data = {}) {
   } catch { /* 아래 방법으로 */ }
   try { const n = new Notification(title, opts); n.onclick = () => { window.focus(); n.close(); if (data.conv && S.conv?.id !== data.conv) openConv(data.conv); }; } catch { /* 알림을 띄울 수 없는 브라우저 */ }
 }
-const toggleNotify = attempt(async () => {
-  if (notifyOn()) store.set('notify', null);
+let notifyBusy = false;
+const toggleNotify = attempt(async (e) => {
+  if (notifyBusy) return;
+  const small = e?.currentTarget?.querySelector('small');
+  if (notifyOn()) { store.set('notify', null); pushOff(); }
   else if (notifyCan()) {
     // 허락을 묻는 방식이 브라우저마다 달라서(옛 Safari는 결과를 돌려주지 않는다) 묻고 난 뒤의 상태를 본다.
     if (Notification.permission !== 'granted') { try { await Notification.requestPermission(); } catch { /* 물을 수 없는 브라우저 */ } }
-    if (Notification.permission === 'granted') { store.set('notify', '1'); showNote('포켓LLM 알림을 켰습니다', '답변이 끝나면 이렇게 알려 드립니다.', 'hello'); }
+    if (Notification.permission === 'granted' && !notifyOn()) {
+      store.set('notify', '1');
+      // 브라우저에서 알림 주소를 받는 데 몇 초 걸릴 수 있다(처음 켤 때 특히). 그동안 누른 것이 먹었음을 보여 주고, 또 눌러도 꺼지지 않게 한다.
+      notifyBusy = true; if (small) small.textContent = '켜는 중입니다…';
+      try {
+        // 확인 알림은 되도록 실제 푸시로 받아 본다(서버가 보내고 sw.js가 띄운다). 푸시를 쓸 수 없으면 화면이 직접 띄운다.
+        const pushed = await pushOn(true);
+        store.set('push', pushed ? '1' : null);
+        if (!pushed) showNote('포켓LLM 알림을 켰습니다', '답변이 끝나면 이렇게 알려 드립니다.', 'hello');
+      } finally { notifyBusy = false; }
+    }
   }
   await settingsSheet();
 });
@@ -1082,5 +1132,5 @@ document.addEventListener('visibilitychange', () => {
   refreshState().then(() => { S.live || notice(); checkUi(); }, report);
 });
 renderAll();
-attempt(async () => { if (await setupUI.check().catch(() => false)) return; await refreshState(); checkUi(); const last = takeLink() ?? store.get('conv'); if (last) { S.conv = { id: last }; await reload(last); } })();
+attempt(async () => { if (await setupUI.check().catch(() => false)) return; await refreshState(); checkUi(); pushKeep(); const last = takeLink() ?? store.get('conv'); if (last) { S.conv = { id: last }; await reload(last); } })();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

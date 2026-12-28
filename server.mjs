@@ -9,6 +9,7 @@ import { join, extname } from 'node:path';
 import { openStore } from './lib/db.mjs';
 import { createOllama } from './lib/ollama.mjs';
 import { createJobs } from './lib/jobs.mjs';
+import { createPush, PushError } from './lib/push.mjs';
 import { webSearch } from './lib/search.mjs';
 import { readMemory, modelFit, neededFor } from './lib/memory.mjs';
 import { createSetup } from './lib/setup.mjs';
@@ -73,10 +74,19 @@ export function isLocal(req) {
 
 // defaultModel: 처음 여는 기기에서 골라 둘 모델(DEFAULT_MODEL). 없거나 설치되어 있지 않으면 Ollama가 알려 주는 첫 모델을 쓴다.
 // backup: 자동 백업 설정(lib/backup.mjs). awake: 일하는 동안 잠들지 않게 하는 장치(lib/awake.mjs).
-export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = readMemory, slowMs, extract = extractFiles, defaultModel = process.env.DEFAULT_MODEL, setup: setupOptions = {}, backup: backupOptions = {}, awake = createAwake({ shell: setupOptions.shell }), pingMs = 5000 }) {
+export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = readMemory, slowMs, extract = extractFiles, defaultModel = process.env.DEFAULT_MODEL, setup: setupOptions = {}, backup: backupOptions = {}, awake = createAwake({ shell: setupOptions.shell }), pingMs = 5000, push: pushOptions = {} }) {
   const store = openStore(dbPath);
   const ollama = createOllama(ollamaUrl);
-  const jobs = createJobs({ store, ollama, search, memory, slowMs, awake, instructions: () => store.getSetting('instructions') });
+  // 답변 알림: 답변이 끝나면 질문을 보낸 기기에 푸시로 알린다(그 기기가 알림을 켰을 때만). 멈춘 답변과 지운 대화는 알리지 않는다.
+  const push = createPush({ config: { get: store.getSetting, set: store.setSetting }, ...pushOptions });
+  const announce = (job) => {
+    if (!job.device || job.discarded || job.message.status === 'stopped' || !push.has(job.device)) return;
+    const title = (store.getConversation(job.conversationId)?.title ?? '').slice(0, 60);
+    push.notify(job.device, { kind: job.message.status === 'error' ? 'error' : 'done', conv: job.conversationId, title }).catch((e) => console.error('[push]', e));
+  };
+  const jobs = createJobs({ store, ollama, search, memory, slowMs, awake, instructions: () => store.getSetting('instructions'), onFinish: announce });
+  // 질문을 보낸 기기(화면이 기기마다 지어 둔 이름). 요청마다 x-pocket-device로 온다.
+  const deviceOf = (req) => { const d = req.headers['x-pocket-device']; return typeof d === 'string' && /^[\w-]{8,64}$/.test(d) ? d : null; };
   const setup = createSetup({ ollama, port: () => server.address()?.port, ports: () => [far.address()?.port, server.address()?.port].filter(Boolean), awake, ...setupOptions });
   // 백업 설정(켜기, 남길 개수, 다른 디스크의 폴더)은 대화와 같은 DB에 둔다. 프로그램 폴더 안에는 백업을 두지 못하게 한다.
   const backup = createBackup({ dbPath, config: { get: store.getSetting, set: store.setSetting }, forbid: [ROOT], ...backupOptions });
@@ -148,10 +158,10 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
   }
 
   // 답변을 parentId(질문) 아래에 새로 만들고, 그 답변을 지금 보는 가지의 끝으로 삼는다.
-  function begin(conv, s, parentId) {
+  function begin(conv, s, parentId, device) {
     const message = store.addMessage({ conversationId: conv.id, parentId, role: 'assistant', model: s.model.name, status: 'streaming' });
     store.setLeaf(conv.id, message.id);
-    jobs.start({ conversationId: conv.id, message, ...s });
+    jobs.start({ conversationId: conv.id, message, ...s, device });
     return store.getMessage(message.id);
   }
 
@@ -200,7 +210,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
       const user = store.addMessage({ conversationId: conv.id, parentId, role: 'user', content: text, images, files });
       store.setLeaf(conv.id, user.id);
       planFiles(store, conv.id, room);
-      return { conversation: conv, user: store.getMessage(user.id), assistant: begin(conv, s, user.id) };
+      return { conversation: conv, user: store.getMessage(user.id), assistant: begin(conv, s, user.id, deviceOf(req)) };
     }],
     ['POST', /^\/api\/conversations\/([\w-]+)\/regenerate$/, async (req, id) => {
       const conv = need(id), b = await body(req);
@@ -217,7 +227,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
       store.setLeaf(id, parentId);
       planFiles(store, id, room);
       const c = store.updateConversation(id, { model: s.model.name, think: s.think, webSearch: s.webSearch }, { touch: true });
-      return { conversation: c, assistant: begin(c, s, parentId) };
+      return { conversation: c, assistant: begin(c, s, parentId, deviceOf(req)) };
     }],
     // 보낸 질문을 고쳐서 다시 보낸다. 원래 질문과 그 아래의 대화는 남고, 같은 자리에 새 가지가 생긴다. 사진과 파일은 그대로 따라간다.
     ['POST', /^\/api\/conversations\/([\w-]+)\/edit$/, async (req, id) => {
@@ -239,7 +249,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
       const user = store.addMessage({ conversationId: id, parentId: old.parentId, role: 'user', content: text, copyFrom: old.id });
       store.setLeaf(id, user.id);
       planFiles(store, id, room);
-      return { conversation: c, user: store.getMessage(user.id), assistant: begin(c, s, user.id) };
+      return { conversation: c, user: store.getMessage(user.id), assistant: begin(c, s, user.id, deviceOf(req)) };
     }],
     // 고치기 전의 질문이나 다시 만들기 전의 답변으로 넘긴다.
     ['POST', /^\/api\/conversations\/([\w-]+)\/select$/, async (req, id) => {
@@ -273,6 +283,15 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
       store.setSetting('instructions', text);
       return { instructions: text, maxInstructions: MAX_INSTRUCTIONS };
     }],
+    // 답변 알림(푸시). 기기가 브라우저에서 받은 알림 주소를 등록해 두면, 그 기기가 보낸 질문의 답변이 끝났을 때 알린다.
+    ['GET', /^\/api\/push$/, async () => ({ key: push.publicKey() })],
+    ['POST', /^\/api\/push\/on$/, async (req) => {
+      const b = await body(req);
+      try { push.subscribe(b.device, b.subscription); } catch (e) { if (e instanceof PushError) throw new HttpError(400, e.message); throw e; }
+      // 켤 때는 확인 알림을 실제 푸시로 보내 본다. 알림 서버에 닿지 않으면 화면이 그 사실을 알려 준다.
+      return { ok: true, sent: b.hello === true ? await push.notify(b.device, { kind: 'hello' }) : null };
+    }],
+    ['POST', /^\/api\/push\/off$/, async (req) => { const b = await body(req); if (typeof b.device === 'string') push.unsubscribe(b.device); return { ok: true }; }],
     ['GET', /^\/api\/search$/, async (req) => ({ results: store.search((new URL(req.url, 'http://x').searchParams.get('q') ?? '').slice(0, 200)) })],
     // 대화 백업. 상태 보기와 '지금 백업하기'는 어느 기기에서나 되고, 설정과 폴더 위치는 서버가 도는 컴퓨터에서 연 화면에서만 보고 바꾼다.
     // (다른 기기가 백업을 끄거나 줄이거나 엉뚱한 폴더로 돌릴 수 없게 한다.)
@@ -377,7 +396,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
   }); };
   // server: 이 컴퓨터에서 여는 문. far: 다른 기기용 문(같은 화면과 API를 주지만, 이 컴퓨터에서만 되는 일은 받지 않는다).
   const server = http.createServer(answer(false)), far = http.createServer(answer(true));
-  return { server, far, store, jobs, setup, backup, awake };
+  return { server, far, store, jobs, setup, backup, awake, push };
 }
 
 const portFree = (port) => new Promise((resolve) => {

@@ -37,7 +37,7 @@ The computer that runs the AI:
 | Memory | 8 GB or more; 16 GB or more recommended | 8 GB or more; 16 GB or more recommended |
 | Graphics card | Not needed | Optional, but answers are slow without one. NVIDIA cards are used automatically with driver 551.61 or later |
 | Free disk space | Size of the model you download + 3 GB | Size of the model you download + 5 GB |
-| Internet | Needed for the first download, web search, and connecting a phone | Same |
+| Internet | Needed for the first download, web search, connecting a phone, and answer notifications | Same |
 | Browser | A recent version of Safari, Chrome, Edge, or Firefox | A recent version of Edge, Chrome, or Firefox |
 
 AI models offered for download (Google's Gemma 4) and the memory recommended for each:
@@ -89,7 +89,7 @@ The app is not signed with a paid developer certificate, so you have to confirm 
 - A saved list of conversations, with rename and delete
 - Conversation search: search titles, questions, and answers from the search box in the left menu (the menu opened with the button at the top left); selecting a result takes you to that message
 - 내 지시문 (Custom instructions): write down once what should apply to every conversation, such as "always answer politely" or "write code in Python" (left menu → 설정 (Settings))
-- 답변 알림 (Answer notifications): if you are not looking at the screen when an answer finishes, a notification appears on that device (turn it on for each device under left menu → 설정 (Settings))
+- 답변 알림 (Answer notifications): if you are not looking at the screen when an answer finishes, a notification appears on the device that sent the question, even if the app is closed (turn it on for each device under left menu → 설정 (Settings)). Notifications travel through the browser maker's push service; see [Security](#security)
 - Automatic conversation backups: once a day it makes a copy of all your conversations and keeps the latest 7. In the settings you can have the same copies saved to another disk as well
 - Keeps the computer from going to sleep on its own while an answer is being generated or a model is being downloaded
 - Switch models and unload a model from memory. On a Mac, it shows how much memory each model needs and whether it fits right now.
@@ -100,6 +100,7 @@ The app is not signed with a paid developer certificate, so you have to confirm 
 - Install it as an app on a phone's home screen or on a PC
 - Scan the QR code shown on the computer with your phone to continue the conversation you were viewing
 - When the server can't be reached, it shows how to turn Tailscale on and reconnects automatically
+- When you come back to the app, it reconnects by itself and continues the answer from where it is now. If the app on the server has been updated in the meantime, the open screen reloads itself to the new version (it waits if you are in the middle of writing or receiving an answer)
 
 ## Running from source
 
@@ -255,10 +256,12 @@ This app has no login. The network boundary is the only thing that restricts acc
 - Photos stay stored (cached) for a long time in the browser of the device that viewed them. If you opened Pocket LLM on someone else's device, clear the browsing data there.
 - Other accounts logged in to the same computer can also open `http://localhost:8787`, see your conversations, and change settings. The conversation file and backup files are created so that only your account can read them, but the server itself has no login. It is not suitable for a computer that several people share.
 - When you get a Tailscale HTTPS certificate, the computer's tailnet name (`name.….ts.net`) is recorded in public certificate logs. Knowing the address does not let anyone connect, but it is better not to put something like your real name in the device name.
+- If you turn on answer notifications on a device, the computer running Pocket LLM sends each notification to that device through the push service of the company that makes its browser (Google for Chrome, Apple for Safari, Mozilla for Firefox, Microsoft for Edge). What is sent is which conversation finished (its id and title), encrypted so that only that browser can read it. The answer itself is never sent. The push service can still see when a notification was sent and to which browser. Nothing is sent to a push service unless a device has turned answer notifications on, so leave them off if you don't want this.
 - The installed app does not update itself. To get security fixes, you have to download and install the new version yourself.
 
 ### Built-in protections
 
+- **Answer notifications** are sent only to the known push services (Google, Apple, Mozilla, Microsoft). Any other address a device registers is refused, so a device cannot use this to make the computer send requests elsewhere. The server's signing key and the devices' push addresses are kept in the conversation file and are not returned by any request.
 - **The installed app's phone connection** (`link/`) listens only on ports 443 and 80 on the tailnet, and forwards requests only to the Pocket LLM server. No other port on the computer is visible. On every request, it checks that the device is signed in with the same Tailscale account.
 - Model downloads, the phone connection, starting automatically, and backup settings can be managed only from a browser on the computer where Pocket LLM is installed. The AI engine is downloaded only at a pinned version, and the downloaded file is discarded if its hash does not match.
 - **The server listens on two ports.** Port 8787 is for this computer, and the next number (8788) is for other devices. Both listen only on this computer (127.0.0.1). A request that arrives on the port for other devices is never treated as a local request from this computer, no matter how its host name or headers are forged. Tailscale is set up to forward to the port for other devices.
@@ -292,7 +295,8 @@ This app has no login. The network boundary is the only thing that restricts acc
 - Windows and Linux servers: the server code and the Windows auto-start script are included, but they have not yet been run on a real Windows PC or on Linux. Only the tests were run on a Mac, plus a PowerShell syntax check.
 - `service.sh` and `tailnet.sh` are for macOS only, and `service.ps1` is for Windows only. There is no auto-start script for Linux (start it with `npm start`). The free-memory guidance appears only on macOS. On Windows and Linux, models are often loaded into graphics card memory, so correct guidance cannot be given from system memory alone.
 - UI: it was tested in a phone-sized browser and in a desktop browser imitating Windows. Its behavior on real iPhones, Android phones, and Windows PCs has not been fully checked yet. The QR code was checked as far as confirming, with the browser's QR-reading feature, that the address is read correctly. It has not been scanned with a real phone camera.
-- Answer notifications were checked in Chrome on a computer. Whether they appear on a real phone, and for how long after the app is sent to the background, have not been checked.
+- Answer notifications were checked in Chrome on a computer, through Google's real push service: a notification arrives while the Pocket LLM page is closed, and none is shown while you are looking at the page. They have not been checked on a real phone, on an iPhone, or in Safari, Firefox, or Edge.
+- Reconnecting after the app comes back from the background was checked in Chrome on a computer by cutting connections in a test setup (over both HTTP and HTTPS with HTTP/2). It has not been checked on a real phone.
 - Starting at login: on a Mac, it was confirmed that the installed app is registered as a login item the first time it starts, that it is removed when you turn it off, and that it stays off when the app is started again after that. Whether it actually starts after logging out or restarting, and whether the browser window stays closed then, have not been checked. It has not been run on a real Windows PC.
 - Keeping the computer awake was checked on a Mac. For Windows, only the code is in place; it has not been run on a real Windows PC.
 - Copying backups to another disk was checked on a Mac with an exFAT external disk (that the copy is identical to the original, that only changed backups are sent again, and that old ones are deleted). The cases where the disk is disconnected and reconnected were checked only with a test that removes the folder and puts it back; the disk was not actually unplugged. What macOS asks when the installed app first writes to an external disk, and whether disks are found correctly on Windows and Linux, have not been checked.
@@ -333,6 +337,7 @@ lib/backup.mjs          Automatic conversation backups
 lib/backup-disk.mjs     Keeps backups on another disk as well (runs in a separate process)
 lib/backup-worker.mjs   Separate thread that makes the copy of the conversation file
 lib/awake.mjs           Keeps the computer awake while it is working
+lib/push.mjs            Answer notifications through the browser's push service (encryption and sending)
 public/                 UI (HTML, CSS, JS, service worker)
 public/math.js          Finds math in answers
 public/setup.js         Setup screen, phone connection screen, QR code drawing
@@ -352,7 +357,8 @@ test/app.test.mjs       Tests
 - When you edit and resend a question or regenerate an answer, the old one stays in the conversation file. To remove it, delete that conversation.
 - Custom instructions are sent to the model with every question, so the longer they are, the slower the answers (up to 1,500 characters). The same instructions apply on every device that uses Pocket LLM.
 - Conversation search looks only in the questions and answers currently shown. It does not search earlier versions of edited questions or regenerated answers, or the contents of attached files.
-- Answer notifications do not go through any outside server. For that reason, they can be shown only while Pocket LLM is still open in the background. In a browser on a computer, you are notified even while you are looking at another tab or window. On a phone, the system may put the app to sleep a few minutes after it goes to the background, and then it cannot notify you. On an iPhone, notifications can be turned on only in the app added to the home screen.
+- Answer notifications are delivered as browser push messages, so they arrive even when Pocket LLM is closed on that device. Only the device that sent the question is notified, and only if you are not looking at Pocket LLM on it. Stopped answers are not notified. The computer running Pocket LLM needs an internet connection to send them. Where push is not available (for example a browser without push support, or a computer that cannot reach the push service), the settings screen says that notifications work only while the app is open in the background; on a phone that usually means only for the first few minutes. On an iPhone, notifications can be turned on only in the app added to the home screen.
+- When you return to the app after the connection was silently lost in the background, it can take about 10 seconds before the answer starts moving again. That is how long the browser takes to give up on the dead connection.
 - Keeping the computer awake works on a Mac, and on Windows only with the installed app (not when running from source on Windows, and not on Linux). The display can still turn off, and the sleep caused by closing a laptop's lid is not prevented.
 - Only one large model is loaded at a time. When you switch to another model, the one that was loaded is unloaded first.
 - Ollama tries to load a model even when memory is short, so if you choose a large model while free memory is low, answers can be delayed by several minutes. Use the memory indicator in the model picker as a guide.

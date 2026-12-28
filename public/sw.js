@@ -6,6 +6,20 @@ self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches
 const refill = () => caches.open(CACHE).then((c) => Promise.all(SHELL.map(async (u) => { const r = await fetch(u, { cache: 'reload' }); if (!r.ok) throw new Error(u); await c.put(u, r); })));
 self.addEventListener('message', (e) => { if (e.data?.refresh) e.waitUntil(refill().then(() => true, () => false).then((ok) => e.ports[0]?.postMessage({ ok }))); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
+// 서버가 보낸 답변 알림(푸시). 앱 화면이 닫혀 있어도 브라우저가 이 서비스 워커를 깨워 준다. 담겨 오는 것은 어느 대화인지(제목)뿐이다.
+self.addEventListener('push', (e) => {
+  let d = {}; try { d = e.data?.json() ?? {}; } catch { /* 풀 수 없는 알림 */ }
+  const icon = '/icon-192.png';
+  e.waitUntil((async () => {
+    if (d.kind === 'hello') return self.registration.showNotification('포켓LLM 알림을 켰습니다', { body: '답변이 끝나면 이렇게 알려 드립니다.', tag: 'hello', icon, data: {} });
+    // 이 기기에서 화면을 보고 있으면 알리지 않는다(답변이 화면에 바로 보인다)
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (wins.some((c) => c.visibilityState === 'visible' && c.focused)) return;
+    const conv = typeof d.conv === 'string' && /^[\w-]{1,80}$/.test(d.conv) ? d.conv : null;
+    // 화면이 직접 띄우는 알림과 같은 이름(tag)을 써서, 둘 다 떠도 하나로 보이게 한다
+    await self.registration.showNotification(d.kind === 'error' ? '답변을 만들지 못했습니다' : '답변이 끝났습니다', { body: typeof d.title === 'string' ? d.title.slice(0, 100) : '', tag: conv ? `answer-${conv}` : 'answer', icon, data: { conv } });
+  })());
+});
 // 답변 알림을 누르면 열려 있는 포켓LLM으로 돌아가 그 대화를 연다. 열린 창이 없으면 새로 연다.
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();

@@ -15,7 +15,8 @@ import { createBackup, runDisk, FOLDER } from '../lib/backup.mjs';
 import { parseMounts, places as diskPlaces } from '../lib/backup-disk.mjs';
 import { createAwake } from '../lib/awake.mjs';
 import { createOllama } from '../lib/ollama.mjs';
-import { createHash } from 'node:crypto';
+import { encrypt, vapidToken, knownService } from '../lib/push.mjs';
+import { createHash, createECDH, createDecipheriv, createPrivateKey, createPublicKey, hkdfSync, randomBytes, verify } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, chmodSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -75,7 +76,7 @@ async function fakeOllama() {
 async function setup(t, opts = {}) {
   const ollama = await fakeOllama();
   t.after(() => ollama.close());
-  const app = createApp({ ollamaUrl: ollama.url, search: opts.search ?? (async () => []), memory: opts.memory ?? (async () => ({ total: 32e9, available: 32e9 })), slowMs: opts.slowMs, extract: opts.extract, defaultModel: opts.defaultModel ?? '', setup: { serve: async () => null, ...opts.setup }, awake: opts.awake ?? { hold: () => () => {}, close() {} }, dbPath: opts.dbPath ?? ':memory:', pingMs: opts.pingMs, backup: opts.backup });
+  const app = createApp({ ollamaUrl: ollama.url, search: opts.search ?? (async () => []), memory: opts.memory ?? (async () => ({ total: 32e9, available: 32e9 })), slowMs: opts.slowMs, extract: opts.extract, defaultModel: opts.defaultModel ?? '', setup: { serve: async () => null, ...opts.setup }, awake: opts.awake ?? { hold: () => () => {}, close() {} }, dbPath: opts.dbPath ?? ':memory:', pingMs: opts.pingMs, push: opts.push, backup: opts.backup });
   const port = await listen(app.server);
   t.after(() => { app.server.closeAllConnections(); app.server.close(); });
   const base = `http://127.0.0.1:${port}`;
@@ -1618,6 +1619,111 @@ test('열려 있던 화면이 스스로 알아챌 수 있게: 화면 버전을 �
   const beforeAnswer = text.slice(0, text.indexOf('event: delta'));
   assert.ok(beforeAnswer.split('event: ping\ndata: {}\n\n').length - 1 >= 3, '답변이 나오기 전에도 신호가 여러 번 온다');
   assert.match(text, /event: done/);
+});
+
+// 받는 브라우저가 하는 일: 자기 열쇠로 알림을 푼다(RFC 8291).
+function openPush(body, ua, auth) {
+  const salt = body.subarray(0, 16), as = body.subarray(21, 21 + body[20]), sealed = body.subarray(21 + body[20]);
+  const hk = (ikm, salt, info, n) => Buffer.from(hkdfSync('sha256', ikm, salt, Buffer.from(info), n));
+  const ikm = hk(ua.computeSecret(as), auth, Buffer.concat([Buffer.from('WebPush: info\0'), ua.getPublicKey(), as]), 32);
+  const d = createDecipheriv('aes-128-gcm', hk(ikm, salt, 'Content-Encoding: aes128gcm\0', 16), hk(ikm, salt, 'Content-Encoding: nonce\0', 12));
+  d.setAuthTag(sealed.subarray(-16));
+  const plain = Buffer.concat([d.update(sealed.subarray(0, -16)), d.final()]);
+  assert.equal(plain.at(-1), 2);
+  return plain.subarray(0, -1).toString();
+}
+
+test('답변 알림(푸시): 받는 브라우저만 풀 수 있게 싸고, 알려진 알림 서버로만 보낸다', () => {
+  // 표준 문서(RFC 8291 5절)의 시험 값과 글자까지 같아야 한다
+  const sub = { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' };
+  const fixed = { salt: Buffer.from('DGv6ra1nlYgDCS1FRnbzlw', 'base64url'), local: Buffer.from('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw', 'base64url') };
+  assert.equal(encrypt('When I grow up, I want to be a watermelon', sub, fixed).toString('base64url'),
+    'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN');
+  // 보낼 때마다 다르게 싸이고, 받는 쪽 열쇠로 풀면 같은 글이 나온다
+  const ua = createECDH('prime256v1'); ua.generateKeys(); const auth = randomBytes(16);
+  const mine = { p256dh: ua.getPublicKey().toString('base64url'), auth: auth.toString('base64url') };
+  const a = encrypt('답변이 끝났습니다', mine), b = encrypt('답변이 끝났습니다', mine);
+  assert.notDeepEqual(a, b);
+  assert.equal(openPush(a, ua, auth), '답변이 끝났습니다');
+  assert.throws(() => openPush(a, ua, randomBytes(16)), '비밀값이 다르면 풀리지 않는다');
+  // 보내는 쪽 증명: 서버의 열쇠로 서명하고, 반나절 뒤에 끝난다
+  const signer = createECDH('prime256v1'); signer.generateKeys();
+  const jwk = { kty: 'EC', crv: 'P-256', x: signer.getPublicKey().subarray(1, 33).toString('base64url'), y: signer.getPublicKey().subarray(33).toString('base64url') };
+  const jwt = vapidToken(createPrivateKey({ key: { ...jwk, d: signer.getPrivateKey().toString('base64url') }, format: 'jwk' }), 'https://fcm.googleapis.com', 'https://example.org', 1700000000000).split('.');
+  assert.deepEqual(JSON.parse(Buffer.from(jwt[0], 'base64url')), { typ: 'JWT', alg: 'ES256' });
+  assert.deepEqual(JSON.parse(Buffer.from(jwt[1], 'base64url')), { aud: 'https://fcm.googleapis.com', exp: 1700000000 + 12 * 3600, sub: 'https://example.org' });
+  assert.ok(verify('sha256', Buffer.from(`${jwt[0]}.${jwt[1]}`), { key: createPublicKey({ key: jwk, format: 'jwk' }), dsaEncoding: 'ieee-p1363' }, Buffer.from(jwt[2], 'base64url')));
+  // 기기가 알려 준 주소로 서버가 요청을 보내므로, 알려진 알림 서버만 받는다
+  for (const ok of ['https://fcm.googleapis.com/fcm/send/abc', 'https://web.push.apple.com/abc', 'https://updates.push.services.mozilla.com/wpush/v2/abc', 'https://wns2-by3p.notify.windows.com/w/?token=abc']) assert.ok(knownService(new URL(ok)), ok);
+  for (const bad of ['http://fcm.googleapis.com/x', 'https://fcm.googleapis.com:8443/x', 'https://user@fcm.googleapis.com/x', 'https://fcm.googleapis.com.example.com/x', 'https://example.com/fcm.googleapis.com', 'https://127.0.0.1/x', 'https://push.apple.com/x', 'https://router.local/x']) assert.ok(!knownService(new URL(bad)), bad);
+});
+
+test('답변 알림(푸시): 질문을 보낸 기기에, 답변이 끝났을 때만 알린다. 멈춘 답변은 알리지 않고, 알림을 끊은 기기는 잊는다', async (t) => {
+  // 가짜 알림 서버
+  const got = []; let status = 201;
+  const svc = http.createServer(async (req, res) => { const parts = []; for await (const c of req) parts.push(c); got.push({ url: req.url, headers: req.headers, body: Buffer.concat(parts) }); res.statusCode = status; res.end(); });
+  const svcPort = await listen(svc); t.after(() => { svc.closeAllConnections(); svc.close(); });
+  const { ollama, api, app, done } = await setup(t, { push: { allowed: (u) => u.port === String(svcPort) } });
+  const arrived = async (n) => { for (let i = 0; i < 200 && got.length < n; i++) await sleep(10); await sleep(60); return got.length; };
+  const still = async (n) => { await sleep(150); return got.length === n; }; // 알리지 않아야 할 때: 잠깐 기다려도 그대로인지
+  // 휴대폰의 브라우저가 만들어 주는 것
+  const phone = createECDH('prime256v1'); phone.generateKeys(); const auth = randomBytes(16);
+  const subscription = { endpoint: `http://127.0.0.1:${svcPort}/send/abc`, keys: { p256dh: phone.getPublicKey().toString('base64url'), auth: auth.toString('base64url') } };
+  const key = (await api('/push')).body.key;
+  assert.equal(Buffer.from(key, 'base64url').length, 65);
+  assert.equal((await api('/push')).body.key, key, '서버의 열쇠는 한 번 만들어 계속 쓴다');
+  // 받지 않는 것: 알려지지 않은 서버의 주소, 엉터리 열쇠, 기기 이름이 없는 요청
+  for (const bad of [{ device: 'phone-0001', subscription: { ...subscription, endpoint: 'https://example.com/x' } }, { device: 'phone-0001', subscription: { ...subscription, endpoint: 'file:///etc/hosts' } },
+    { device: 'phone-0001', subscription: { ...subscription, keys: { ...subscription.keys, p256dh: Buffer.alloc(65, 4).toString('base64url') } } }, { device: 'phone-0001', subscription: { ...subscription, keys: { p256dh: subscription.keys.p256dh, auth: 'AAAA' } } },
+    { device: 'x', subscription }, { subscription }, { device: 'phone-0001' }]) assert.equal((await api('/push/on', 'POST', bad)).status, 400);
+  assert.equal(got.length, 0);
+  // 켜면 확인 알림을 실제로 보내 본다
+  assert.deepEqual((await api('/push/on', 'POST', { device: 'phone-0001', subscription, hello: true })).body, { ok: true, sent: 'sent' });
+  assert.deepEqual(JSON.parse(openPush(got[0].body, phone, auth)), { kind: 'hello' });
+  const h = got[0].headers, [, jwt, k] = /^vapid t=([\w.-]+), k=([\w-]+)$/.exec(h.authorization);
+  assert.deepEqual([got[0].url, h['content-encoding'], h.ttl, h.urgency, k], ['/send/abc', 'aes128gcm', '14400', 'high', key]);
+  assert.match(h.topic, /^[\w-]{32}$/);
+  const [h1, h2, sig] = jwt.split('.'), pub = Buffer.from(key, 'base64url');
+  assert.ok(verify('sha256', Buffer.from(`${h1}.${h2}`), { key: createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: pub.subarray(1, 33).toString('base64url'), y: pub.subarray(33).toString('base64url') }, format: 'jwk' }), dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url')));
+  assert.equal(JSON.parse(Buffer.from(h2, 'base64url')).aud, `http://127.0.0.1:${svcPort}`);
+  // 그 기기가 보낸 질문의 답변이 끝나면 알린다. 담기는 것은 어느 대화인지뿐이다
+  const mine = { 'x-pocket-device': 'phone-0001' };
+  const a = (await api('/chat', 'POST', { text: '알림 시험', model: 'plain:1b' }, mine)).body.conversation.id;
+  await done(a);
+  assert.equal(await arrived(2), 2);
+  assert.deepEqual(JSON.parse(openPush(got[1].body, phone, auth)), { kind: 'done', conv: a, title: '알림 시험' });
+  // 다른 기기가 보낸 질문, 기기 이름 없이 온 질문은 알리지 않는다
+  await done((await api('/chat', 'POST', { text: '다른 기기', model: 'plain:1b' }, { 'x-pocket-device': 'laptop-0002' })).body.conversation.id);
+  await done((await api('/chat', 'POST', { text: '이름 없음', model: 'plain:1b' })).body.conversation.id);
+  assert.ok(await still(2));
+  // 멈춘 답변은 알리지 않는다
+  ollama.slow = true; ollama.script.push(Array.from({ length: 100 }, (_, i) => ({ content: `${i} ` })));
+  const b = (await api('/chat', 'POST', { text: '멈출 답변', model: 'plain:1b' }, mine)).body.conversation.id;
+  await sleep(120); await api(`/conversations/${b}/stop`, 'POST'); await done(b); ollama.slow = false;
+  assert.ok(await still(2));
+  // 실패한 답변과 다시 만든 답변도 알린다
+  ollama.failChat = '모델 오류';
+  await api(`/conversations/${a}/regenerate`, 'POST', {}, mine); await done(a); ollama.failChat = null;
+  assert.equal(await arrived(3), 3);
+  assert.deepEqual(JSON.parse(openPush(got[2].body, phone, auth)), { kind: 'error', conv: a, title: '알림 시험' });
+  assert.equal(got[2].headers.topic, got[1].headers.topic, '같은 대화의 알림은 같은 이름으로(알림 서버가 새것 하나만 남긴다)');
+  // 열쇠와 기기들의 알림 주소는 설정 조회로 나가지 않는다
+  assert.doesNotMatch(JSON.stringify([(await api('/settings')).body, (await api('/state')).body]), /push|send\/abc/);
+  // 기기가 알림을 끊었다고 알림 서버가 답하면(410) 그 기기를 잊는다
+  status = 410;
+  await done((await api('/chat', 'POST', { text: '끊긴 기기', model: 'plain:1b' }, mine)).body.conversation.id);
+  assert.equal(await arrived(4), 4);
+  assert.equal(app.push.has('phone-0001'), false);
+  status = 201;
+  await done((await api('/chat', 'POST', { text: '잊은 뒤', model: 'plain:1b' }, mine)).body.conversation.id);
+  assert.ok(await still(4));
+  // 다시 켜고, 끄면 알리지 않는다
+  assert.deepEqual((await api('/push/on', 'POST', { device: 'phone-0001', subscription })).body, { ok: true, sent: null });
+  assert.equal(app.push.has('phone-0001'), true);
+  await api('/push/off', 'POST', { device: 'phone-0001' });
+  await done((await api('/chat', 'POST', { text: '끈 뒤', model: 'plain:1b' }, mine)).body.conversation.id);
+  assert.ok(await still(4));
+  await app.jobs.idle();
 });
 
 test('잠들지 않게 하기: 맥은 caffeinate를 띄워 두고, 윈도우는 설치 앱에 부탁한다', async () => {
