@@ -124,7 +124,7 @@ export function createSetupUI({ $, el, api, copy, report, host, onPlatform, onRe
       if (l.state !== 'ready') return wait('연결을 준비하고 있습니다.');
       return [head, el('ol', { className: 'phone-steps' },
         el('li', {}, qr('https://tailscale.com/download'), el('div', {}, el('b', { textContent: '1. 휴대폰에 Tailscale 앱 설치하기' }), p(`휴대폰 카메라로 QR 코드를 찍어 앱을 받고, 같은 계정${l.user ? `(${l.user})` : ''}으로 로그인한 뒤 연결을 켜세요.`))),
-        el('li', {}, qr(l.url), el('div', {}, el('b', { textContent: '2. 포켓LLM 열기' }), p('이 QR 코드를 찍으면 포켓LLM이 열립니다. 브라우저 메뉴에서 홈 화면에 추가하면 앱처럼 쓸 수 있습니다.'), el('div', { className: 'addr', textContent: l.url }), btn('주소 복사', (e) => copy(l.url, e.currentTarget), true)))), auto(), off()];
+        el('li', {}, qr(l.url), el('div', {}, el('b', { textContent: '2. 포켓LLM 열기' }), p("이 QR 코드를 찍으면 포켓LLM이 열립니다. 열린 화면의 '홈 화면에 추가해서 앱처럼 쓰기'를 누르면 앱으로 설치할 수 있습니다."), el('div', { className: 'addr', textContent: l.url }), btn('주소 복사', (e) => copy(l.url, e.currentTarget), true)))), auto(), off()];
     });
   }
   const qr = qrCanvas;

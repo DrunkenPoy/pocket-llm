@@ -40,6 +40,10 @@ main { flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow
 .empty { margin: auto 0; padding-bottom: 8vh; }
 .empty h1 { font-size: 26px; line-height: 1.35; margin: 0 0 6px; font-weight: 650; letter-spacing: -.01em; }
 .empty p { margin: 0; color: var(--muted); }
+.install-card { margin-top: 22px; padding: 14px; border: 1px solid var(--line); border-radius: 18px; background: var(--raised); display: flex; gap: 12px; align-items: flex-start; }
+.install-card img { width: 44px; height: 44px; border-radius: 11px; flex: none; }
+.install-card b { display: block; line-height: 1.4; } .install-card small { display: block; color: var(--muted); font-size: 13.5px; line-height: 1.5; margin: 2px 0 10px; }
+.install-card .btn { min-height: 40px; }
 
 .user { align-self: flex-end; max-width: 86%; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .user .text-body { background: var(--bubble); padding: 9px 15px; border-radius: 20px 20px 6px 20px; white-space: pre-wrap; }
@@ -212,6 +216,13 @@ dialog::backdrop { background: #0007; }
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 #sheet .steps { margin: 6px 12px 10px; padding-left: 20px; color: var(--muted); font-size: 14px; line-height: 1.6; }
 #sheet .steps li { margin: 6px 0; } #sheet .steps b { color: var(--ink); }
+#sheet .guide { list-style: none; counter-reset: guide; margin: 4px 12px 10px; padding: 0; }
+#sheet .guide li { counter-increment: guide; display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; font-size: 15px; line-height: 1.7; }
+#sheet .guide li::before { content: counter(guide); flex: none; width: 26px; height: 26px; margin-top: 1px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 14px; display: grid; place-items: center; }
+#sheet .guide b { font-weight: 650; } #sheet .guide small { display: block; color: var(--muted); font-size: 13.5px; line-height: 1.7; }
+.key { display: inline-grid; place-items: center; width: 24px; height: 24px; margin: 0 4px 0 2px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--accent); vertical-align: -6px; }
+.key svg { width: 16px; height: 16px; }
+#sheet .cta { margin: 4px 12px 10px; } #sheet .cta .btn { width: 100%; justify-content: center; min-height: 50px; font-size: 16px; }
 #sheet .addr { margin: 4px 12px 0; padding: 10px 14px; background: var(--code); border-radius: 12px; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 .opt.on { background: var(--accent-soft); }
 .opt b { font-weight: 600; display: block; line-height: 1.4; } .opt small { color: var(--muted); font-size: 13px; display: block; line-height: 1.5; }

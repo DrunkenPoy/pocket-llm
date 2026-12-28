@@ -55,7 +55,7 @@ To use it from a phone, you also need:
 
 - A [Tailscale](https://tailscale.com) account. Personal use is free, and you can sign up with a Google, Apple, or Microsoft account.
 - The Tailscale app on the phone (Android or iPhone). You don't need to install Tailscale separately on the computer.
-- The phone's browser (Chrome on Android, Safari on iPhone). Add Pocket LLM to the home screen to use it like an app.
+- The phone's browser (Chrome on Android, Safari on an iPhone or iPad). Add Pocket LLM to the home screen to use it like an app; see [Adding Pocket LLM to the phone's home screen](#adding-pocket-llm-to-the-phones-home-screen).
 - The computer must be on and awake.
 
 If you already have some of these programs installed:
@@ -70,6 +70,17 @@ The app is not signed with a paid developer certificate, so you have to confirm 
 
 - **Mac**: close the warning dialog (the button is "Done" on macOS 15 and later), then open System Settings → Privacy & Security and, at the bottom, click "Open Anyway" next to 포켓LLM.
 - **Windows**: in the "Windows protected your PC" window, click "More info", then "Run anyway".
+
+### Adding Pocket LLM to the phone's home screen
+
+When you open Pocket LLM in the phone's browser, the first screen shows a card titled **홈 화면에 추가해서 앱처럼 쓰기** (Add to the home screen and use it like an app). Added this way, Pocket LLM opens without the address bar, like an app, and can show answer notifications. If you dismiss the card with 나중에 (Later), the same guide stays in the left menu as **홈 화면에 앱으로 추가** (Add to the home screen as an app).
+
+- **Android, Chrome**: tap **설치하기** (Install) on the card, then **Install** in the window Chrome shows. If the card says 추가하는 방법 (How to add) instead, tap it and follow the steps: Chrome's menu (⋮) → **Add to Home screen** → **Install**.
+- **Android, Samsung Internet**: the menu (≡) at the bottom right → **Add page to** → **Home screen** → **Add**. The guide also has a button that opens the same address in Chrome.
+- **iPhone and iPad, Safari**: a web page cannot install itself on these devices, so the guide shows what to tap. Tap the **Share** button (at the bottom of Safari on an iPhone, next to the address bar on an iPad; if you don't see it, tap **⋯** next to the address bar first), choose **Add to Home Screen**, then tap **Add**. On an iPhone or iPad, answer notifications work only in the app added this way.
+- **Opened inside another app** (for example, from a link in a messenger): it cannot be added from there. The guide tells you to open the address in Chrome (Android) or Safari (iPhone, iPad).
+
+After adding it, open Pocket LLM from the new icon on the home screen.
 
 ### Where data is stored, and uninstalling
 
@@ -97,7 +108,7 @@ The app is not signed with a paid developer certificate, so you have to confirm 
 - Attach photos (with models that can see images). Tap a photo to view it full screen; zoom with two fingers, a double tap, or the mouse wheel.
 - Attach files: PDF, Word (docx), PowerPoint (pptx), Excel (xlsx), Hancom Hangul (hwp, hwpx), and text and code files
 - Web search (optional; it starts turned off in every new conversation)
-- Install it as an app on a phone's home screen or on a PC
+- Install it as an app on a phone's home screen or on a PC: one button in Chrome on Android, and a step-by-step guide on an iPhone, an iPad, and in other browsers
 - Scan the QR code shown on the computer with your phone to continue the conversation you were viewing
 - When the server can't be reached, it shows how to turn Tailscale on and reconnects automatically
 - When you come back to the app, it reconnects by itself and continues the answer from where it is now. If the app on the server has been updated in the meantime, the open screen reloads itself to the new version (it waits if you are in the middle of writing or receiving an answer)
@@ -202,7 +213,7 @@ If you changed the server port, pass the same value to both commands, as in `POR
 
 On the computer, click the QR button at the top right of the Pocket LLM screen (or **휴대폰에서 열기** (Open on phone) in the left menu) to show a QR code. Scan it with your phone's camera and Pocket LLM opens. If you were viewing a conversation, that conversation opens.
 
-- **Phone**: install the Tailscale app and sign in with the same account, open the address above, and add it to your home screen.
+- **Phone**: install the Tailscale app and sign in with the same account, open the address above, and add it to your home screen (see [Adding Pocket LLM to the phone's home screen](#adding-pocket-llm-to-the-phones-home-screen)).
 - **Another PC**: install Tailscale and sign in with the same account, then open the address in Edge or Chrome. 이 기기에 앱으로 설치 (Install as an app on this device) in the left menu lets you use it like an app.
 
 ## Conversation backups
@@ -294,7 +305,8 @@ This app has no login. The network boundary is the only thing that restricts acc
 - Intel Macs: the scripts find the different Homebrew path on their own, but it has not been run on a real Intel Mac.
 - Windows and Linux servers: on Windows, the server has only been run as part of the installed app (see above). Running it from source and the auto-start script `service.ps1` have not been tried on a real Windows PC; for those, only the tests were run on a Mac, plus a PowerShell syntax check. The server has not been run on Linux.
 - `service.sh` and `tailnet.sh` are for macOS only, and `service.ps1` is for Windows only. There is no auto-start script for Linux (start it with `npm start`). The free-memory guidance appears only on macOS. On Windows and Linux, models are often loaded into graphics card memory, so correct guidance cannot be given from system memory alone.
-- UI: it was tested in a phone-sized browser and in a desktop browser imitating Windows. On a real Android phone, it was checked that the app opens and that the settings screen and conversation search appear, and on a real Windows PC, chatting in the browser was checked. The rest of the behavior on real phones and Windows PCs has not been fully checked yet, and nothing has been checked on an iPhone. The QR code was checked with the browser's QR-reading feature (that the address is read correctly) and by scanning it with a real Android phone, which opened Pocket LLM.
+- UI: it was tested in a phone-sized browser and in a desktop browser imitating Windows. On a real Android phone, it was checked that the app opens and that the settings screen and conversation search appear, and on a real Windows PC, chatting in the browser was checked. On a real iPhone or iPad, only that the app opens was checked. The rest of the behavior on real phones, tablets, and Windows PCs has not been fully checked yet. The QR code was checked with the browser's QR-reading feature (that the address is read correctly) and by scanning it with a real Android phone, which opened Pocket LLM.
+- The guide for adding Pocket LLM to the home screen was tested in a phone-sized browser imitating Chrome, Samsung Internet, and Firefox on Android, Safari and Chrome on an iPhone, Safari on an iPad, and pages opened inside another app. Its steps follow the menus described by Apple, Google, and Samsung, but they have not yet been walked through on real devices.
 - Answer notifications were checked in Chrome on a computer, through Google's real push service: a notification arrives while the Pocket LLM page is closed, and none is shown while you are looking at the page. They have not been checked on a real phone (Android or iPhone), or in Safari, Firefox, or Edge.
 - Reconnecting after the app comes back from the background was checked in Chrome on a computer by cutting connections in a test setup (over both HTTP and HTTPS with HTTP/2). It has not been checked on a real phone.
 - Starting at login: on a Mac, it was confirmed that the installed app is registered as a login item the first time it starts, that it is removed when you turn it off, and that it stays off when the app is started again after that. Whether it actually starts after logging out or restarting, and whether the browser window stays closed then, have not been checked. On Windows, the installed app runs (see above), but whether it starts at login has not been checked.

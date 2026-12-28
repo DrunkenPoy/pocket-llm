@@ -408,7 +408,7 @@ function assistantView(m) {
 let views = new Map();
 function renderAll() {
   views = new Map();
-  if (!S.messages.length) $('messages').replaceChildren(el('div', { className: 'empty' }, el('h1', { textContent: '무엇을 도와드릴까요?' }), el('p', { textContent: `대화는 내 ${host()}에서만 처리하고 저장합니다.` })));
+  if (!S.messages.length) $('messages').replaceChildren(el('div', { className: 'empty' }, el('h1', { textContent: '무엇을 도와드릴까요?' }), el('p', { textContent: `대화는 내 ${host()}에서만 처리하고 저장합니다.` }), installCard()));
   else $('messages').replaceChildren(...S.messages.map((m) => {
     if (m.role === 'user') return userView(m);
     const v = assistantView(m); views.set(m.id, v); v.update(); return v.root;
@@ -786,6 +786,9 @@ function dangerOption(t, fn) { const o = option(t, '', false, fn); o.classList.a
 const DEVICE = /Android/i.test(navigator.userAgent) ? 'android' : /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'ios'
   : /Windows/.test(navigator.userAgent) ? 'windows' : /Macintosh/.test(navigator.userAgent) ? 'mac' : 'desktop';
 const PHONE = DEVICE === 'android' || DEVICE === 'ios';
+// 아이패드는 컴퓨터용 Safari인 척하므로(Macintosh) 아이폰이라고 적혀 있지 않은 애플 기기는 아이패드로 본다.
+const IPAD = DEVICE === 'ios' && !/iPhone|iPod/.test(navigator.userAgent);
+const APPLE = IPAD ? '아이패드' : '아이폰';
 const LINKS = {
   // 안드로이드: Tailscale 앱(1.104 이상)의 기기 화면을 연다. 앱이 없으면 Play 스토어로 간다.
   android: 'intent://navigate/main/devices#Intent;scheme=tailscale;package=com.tailscale.ipn;S.browser_fallback_url=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dcom.tailscale.ipn;end',
@@ -802,7 +805,7 @@ function offline(on) {
   if (!on) return;
   notice();
   $('offlineTitle').textContent = `${host()}에 연결할 수 없습니다.`;
-  $('offlineText').textContent = `${PHONE ? '휴대폰' : '이 컴퓨터'}의 Tailscale이 꺼져 있으면 켜 주세요. 켜지면 자동으로 다시 연결합니다.`;
+  $('offlineText').textContent = `${DEVICE === 'ios' ? APPLE : PHONE ? '휴대폰' : '이 컴퓨터'}의 Tailscale이 꺼져 있으면 켜 주세요. 켜지면 자동으로 다시 연결합니다.`;
   $('tsOpen').hidden = DEVICE !== 'android'; $('tsOpen').href = LINKS.android;
   retryTimer = setInterval(() => { if (document.visibilityState === 'visible') reconnect(); }, 4000);
 }
@@ -839,7 +842,7 @@ function connectSheet() {
     steps(['켜기:', '작업 표시줄 오른쪽 끝의 Tailscale 아이콘(안 보이면 ∧ 안에 있습니다)을 눌러 연결(Connect)하세요.'],
       ['앱처럼 쓰기:', "Edge나 Chrome 주소창 오른쪽의 설치 아이콘을 누르거나, 왼쪽 위 메뉴의 '이 기기에 앱으로 설치'를 누르면 시작 메뉴에 포켓LLM이 생깁니다."]));
   else nodes.push(steps(['맥:', '화면 위 메뉴 막대의 Tailscale 아이콘에서 연결하세요.'], ['윈도우:', '작업 표시줄 오른쪽 끝의 Tailscale 아이콘을 눌러 연결(Connect)하세요.']));
-  if (installEvt) nodes.push(option('이 기기에 앱으로 설치', '주소창 없이 따로 뜨는 창으로 엽니다', false, install));
+  if (installCan()) nodes.push(option(INSTALL_NAME, PHONE ? '주소창 없이 앱처럼 열립니다' : '주소창 없이 따로 뜨는 창으로 엽니다', false, installStart));
   nodes.push(el('p', { className: 'hint', textContent: '다른 기기에서 열 때 쓰는 주소 (같은 Tailscale 계정으로 로그인한 기기만 열 수 있습니다)' }),
     el('div', { className: 'addr', textContent: location.origin }),
     option('주소 복사', '', false, (e) => copy(location.origin, e.currentTarget.querySelector('b'))));
@@ -847,18 +850,99 @@ function connectSheet() {
 }
 $('tsHelp').onclick = $('helpBtn').onclick = connectSheet;
 
-/* ---------- 앱으로 설치 (윈도우·맥의 Edge와 Chrome, 안드로이드 Chrome) ---------- */
-// 브라우저가 설치할 수 있다고 알려 줄 때만 버튼을 보여 준다. 아이폰은 이 방식이 없어 공유 → 홈 화면에 추가로 한다.
-let installEvt = null;
-addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('installBtn').hidden = false; });
-addEventListener('appinstalled', () => { installEvt = null; $('installBtn').hidden = true; });
-async function install() {
-  if (!installEvt) return;
-  const evt = installEvt; installEvt = null; $('installBtn').hidden = true;
-  closeSheet(); $('drawer').close();
-  try { await evt.prompt(); } catch { /* 이미 한 번 쓴 요청이면 브라우저 메뉴로 설치한다 */ }
+/* ---------- 홈 화면에 앱으로 추가 ---------- */
+// 휴대폰과 태블릿: 브라우저 탭으로 열었으면 첫 화면과 메뉴에서 홈 화면에 추가하는 길을 안내한다. 안드로이드의 Chrome은 설치할 수
+// 있다고 알려 주면(beforeinstallprompt) 버튼 하나로 설치한다. 아이폰과 아이패드에는 그런 방법이 없어서 Safari에서 누를 것을
+// 차례로 보여 준다. 컴퓨터(Edge, Chrome)는 브라우저가 알려 줄 때만 메뉴에 설치 버튼을 보여 준다.
+let installEvt = null, installDone = false;
+const INSTALL_NAME = PHONE ? '홈 화면에 앱으로 추가' : '이 기기에 앱으로 설치';
+// 이미 홈 화면의 앱으로 열렸는가(주소창 없이 따로 뜬 창)
+const standalone = () => navigator.standalone === true || ['standalone', 'fullscreen', 'minimal-ui', 'window-controls-overlay'].some((m) => matchMedia(`(display-mode: ${m})`).matches);
+const installCan = () => !installDone && !standalone() && (PHONE || !!installEvt);
+// 다른 앱 안에 뜬 화면(메신저나 포털 앱에서 주소를 눌렀을 때)에서는 홈 화면에 추가할 수 없다. 아이폰에서는 Safari라는 표시가 없으면 그런 화면이다.
+const UA = navigator.userAgent;
+const INAPP = /KAKAOTALK|NAVER\(inapp|DaumApps|Instagram|FBAN|FBAV|FB_IAB|Line\/|; wv\)/.test(UA) || (DEVICE === 'ios' && !/Safari\//.test(UA));
+const BROWSER = INAPP ? 'inapp' : DEVICE === 'ios' ? (/CriOS|FxiOS|EdgiOS|OPiOS/.test(UA) ? 'other' : 'safari') : /SamsungBrowser/.test(UA) ? 'samsung' : /Firefox|EdgA|OPR\//.test(UA) ? 'other' : 'chrome';
+const CHROME = `intent://${location.host}/#Intent;scheme=https;package=com.android.chrome;end`; // 안드로이드에서 같은 주소를 Chrome으로 연다
+function installSync() {
+  $('installBtn').hidden = !installCan(); $('installBtn').textContent = INSTALL_NAME;
+  const slot = document.querySelector('.empty'); // 첫 화면의 안내 카드
+  if (slot) { slot.querySelector('.install-card')?.remove(); const card = installCard(); if (card) slot.append(card); }
 }
-$('installBtn').onclick = install;
+function installCard() {
+  if (!PHONE || !installCan() || store.get('installLater') === '1') return null;
+  return el('div', { className: 'install-card' }, el('img', { src: '/icon-192.png', alt: '' }),
+    el('div', {}, el('b', { textContent: '홈 화면에 추가해서 앱처럼 쓰기' }),
+      el('small', { textContent: DEVICE === 'ios' ? `주소창 없이 열립니다. ${APPLE}에서는 이렇게 추가한 앱에서만 답변 알림을 받을 수 있습니다.` : '주소창 없이 열리고, 닫아 두어도 답변 알림을 받을 수 있습니다.' }),
+      el('div', { className: 'row' }, el('button', { type: 'button', className: 'btn', textContent: installEvt ? '설치하기' : '추가하는 방법', onclick: installStart }),
+        el('button', { type: 'button', className: 'btn ghost', textContent: '나중에', onclick: () => { store.set('installLater', '1'); installSync(); } }))));
+}
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; installSync(); if ($('sheet').open && $('installTitle')) installSheet(); });
+addEventListener('appinstalled', () => {
+  installEvt = null; installDone = true; store.set('installLater', '1'); installSync();
+  if (PHONE && (!$('sheet').open || $('installTitle') || $('installedTitle'))) installedSheet(true);
+});
+async function install() {
+  const evt = installEvt; if (!evt) return installSheet();
+  installEvt = null; closeSheet(); $('drawer').close();
+  let outcome = null;
+  try { await evt.prompt(); outcome = (await evt.userChoice)?.outcome; } catch { /* 이미 한 번 쓴 요청이거나 브라우저가 창을 띄우지 못했다 */ }
+  if (outcome === 'accepted') { installDone = true; store.set('installLater', '1'); }
+  installSync();
+  if (!PHONE) return; // 컴퓨터에서는 설치하면 브라우저가 앱 창을 바로 띄운다
+  if (outcome === 'accepted') { if (!$('installedTitle')) installedSheet(false); }
+  else if (outcome == null) installSheet(); // 설치 창이 뜨지 않았다: 브라우저 메뉴로 하는 방법을 보여 준다
+}
+const installStart = () => (installEvt ? install() : installSheet());
+function installedSheet(done) {
+  const title = el('h2', { id: 'installedTitle', textContent: done ? '설치했습니다' : '설치하고 있습니다' });
+  openSheet(title, el('p', { className: 'hint', textContent: `${done ? '홈 화면이나 앱 목록에 포켓LLM 아이콘이 생겼습니다.' : '잠시 뒤 홈 화면이나 앱 목록에 포켓LLM 아이콘이 생깁니다.'} 다음부터는 그 아이콘으로 여세요. 답변 알림은 왼쪽 메뉴 → 설정에서 켭니다.` }),
+    option('확인', '', false, closeSheet));
+}
+// 누를 단추를 그림으로 보여 준다(글만으로는 찾기 어려운 공유, 메뉴 단추)
+// 바로 뒤에 이름이 글로 나오면 그림은 읽어 주지 않게 하고(label 없음), 그림만 있을 때는 이름을 붙인다.
+const key = (name, label) => { const k = el('span', { className: 'key' }, icon(name)); if (label) { k.setAttribute('role', 'img'); k.setAttribute('aria-label', label); } else k.setAttribute('aria-hidden', 'true'); return k; };
+const strong = (text) => el('b', { textContent: text });
+const aside = (...kids) => el('small', {}, ...kids); // 단계 아래에 작게 붙이는 말
+const guide = (...items) => el('ol', { className: 'guide' }, ...items.map((kids) => el('li', {}, el('span', {}, ...kids))));
+function installSheet() {
+  closeDrawer();
+  const hint = (text) => el('p', { className: 'hint', textContent: text });
+  const addr = () => [el('div', { className: 'addr', textContent: location.origin }), option('주소 복사', '', false, (e) => copy(location.origin, e.currentTarget.querySelector('b')))];
+  const open = ['홈 화면에 생긴 ', strong('포켓LLM'), ' 아이콘으로 엽니다.'];
+  const nodes = [el('h2', { id: 'installTitle', textContent: '홈 화면에 앱으로 추가' })];
+  if (DEVICE === 'ios') {
+    nodes.push(hint(`홈 화면에 포켓LLM 아이콘이 생기고, 주소창 없이 앱처럼 열립니다. ${APPLE}에서는 이렇게 추가한 앱에서만 답변 알림을 켤 수 있습니다.`));
+    if (BROWSER === 'inapp') nodes.push(say('지금은 다른 앱 안에서 열린 화면이라 홈 화면에 추가할 수 없습니다. Safari에서 열어 주세요.'),
+      guide(['화면의 메뉴(', key('more', '점 세 개 단추'), ' 또는 ', key('share', '공유 단추'), ')에서 ', strong('Safari로 열기'), '를 누릅니다.', aside('없으면 아래 주소를 복사해 Safari 주소창에 붙여 넣습니다.')],
+        ['Safari에서 포켓LLM이 열리면 첫 화면의 ', strong('홈 화면에 추가해서 앱처럼 쓰기'), '를 누릅니다.']), ...addr());
+    else if (BROWSER === 'safari') nodes.push(guide(
+      [IPAD ? 'Safari 화면 위, 주소창 옆의 ' : 'Safari 화면 아래의 ', key('share'), strong('공유'), ' 버튼을 누릅니다.', aside('안 보이면 주소창 옆의 ', key('more', '점 세 개 단추'), '를 먼저 누른 뒤 공유를 누릅니다.')],
+      ['목록을 아래로 내려 ', key('addbox'), strong('홈 화면에 추가'), '를 누릅니다.'],
+      ['오른쪽 위의 ', strong('추가'), '를 누릅니다.', aside('스위치가 보이면 켜진 그대로 둡니다.')], open));
+    else nodes.push(guide(['주소창 옆이나 메뉴 안의 ', key('share'), strong('공유'), '를 누릅니다.'],
+      [key('addbox'), strong('홈 화면에 추가'), '를 누릅니다.'], [strong('추가'), '를 누릅니다.'], open),
+      hint("'홈 화면에 추가'가 보이지 않으면 아래 주소를 Safari로 열어서 해 주세요."), ...addr());
+  } else {
+    nodes.push(hint('홈 화면에 포켓LLM 아이콘이 생기고, 주소창 없이 앱처럼 열립니다. 앱을 닫아 두어도 답변 알림을 받을 수 있습니다.'));
+    const chrome = (sub) => linkOption(BROWSER === 'inapp' ? 'Chrome으로 열기' : 'Chrome으로 열어서 설치하기', sub, CHROME);
+    if (installEvt) nodes.push(el('div', { className: 'cta' }, el('button', { type: 'button', className: 'btn', textContent: '설치하기', onclick: install })),
+      hint('눌러도 설치 창이 뜨지 않으면 아래 순서로 합니다.'));
+    if (BROWSER === 'inapp') nodes.push(say('지금은 다른 앱 안에서 열린 화면이라 홈 화면에 추가할 수 없습니다. Chrome에서 열어 주세요.'),
+      chrome("Chrome에서 열리면 첫 화면의 '설치하기'를 누르세요"), ...addr());
+    else if (BROWSER === 'samsung') nodes.push(guide(['화면 아래 오른쪽의 ', key('menu'), strong('메뉴'), '를 누릅니다.'], [strong('현재 페이지 추가'), '를 누릅니다.'],
+      [strong('홈 화면'), '을 고르고 ', strong('추가'), '를 누릅니다.'], open), chrome('Chrome에서는 버튼 하나로 설치됩니다'));
+    else if (BROWSER === 'other') nodes.push(guide(['브라우저의 메뉴(', key('kebab', '점 세 개 단추'), ' 또는 ', key('menu', '줄 세 개 단추'), ')를 누릅니다.'],
+      [strong('홈 화면에 추가'), '를 누릅니다.', aside("'앱 설치'나 '휴대폰에 추가'라고 나오기도 합니다.")], open), chrome('Chrome에서는 버튼 하나로 설치됩니다'));
+    else nodes.push(guide(['Chrome 오른쪽 위의 ', key('kebab'), strong('메뉴'), '를 누릅니다.'], [strong('홈 화면에 추가'), '를 누릅니다.', aside("'앱 설치'라고 나오기도 합니다.")],
+      [strong('설치'), '를 누릅니다.'], ['홈 화면이나 앱 목록에 생긴 ', strong('포켓LLM'), ' 아이콘으로 엽니다.']),
+      hint('이미 설치했다면 홈 화면이나 앱 목록에서 포켓LLM을 찾아 여세요.'));
+  }
+  openSheet(...nodes);
+}
+const closeDrawer = () => { if ($('drawer').open) $('drawer').close(); };
+$('installBtn').onclick = () => { closeDrawer(); installStart(); };
+installSync();
 addEventListener('online', () => { waking(); if (!$('offline').hidden) reconnect(); });
 
 /* ---------- 처음 준비와 휴대폰 연결 (public/setup.js) ---------- */
@@ -882,7 +966,7 @@ const phoneSheet = attempt(async () => {
   if (!base) return openSheet(title(), el('p', { className: 'hint', textContent: `아직 휴대폰과 연결되어 있지 않습니다. 이 ${host()}에서 Tailscale을 연결한 뒤 다시 눌러 주세요.` }),
     steps(['연결하기:', `Tailscale을 설치해 로그인하고, 터미널에서 tailscale serve --bg ${info.serve ?? (location.port || 80)} 을 실행합니다.`], ['자세한 방법:', "README.ko.md의 '휴대폰과 다른 PC에서 쓰기'에 있습니다."]));
   const conv = S.conv?.id && S.messages.length ? S.conv.id : null;
-  openSheet(title(), el('p', { className: 'hint', textContent: `휴대폰 카메라로 QR 코드를 찍으면 ${conv ? '지금 보는 대화가' : '포켓LLM이'} 휴대폰에서 열립니다. 휴대폰의 Tailscale이 켜져 있어야 합니다.` }),
+  openSheet(title(), el('p', { className: 'hint', textContent: `휴대폰 카메라로 QR 코드를 찍으면 ${conv ? '지금 보는 대화가' : '포켓LLM이'} 휴대폰에서 열립니다. 휴대폰의 Tailscale이 켜져 있어야 합니다. 열린 화면의 '홈 화면에 추가해서 앱처럼 쓰기'를 누르면 앱으로 설치할 수 있습니다.` }),
     el('div', { className: 'qr-box' }, qrCanvas(`${base}/${conv ? '#c=' + conv : ''}`)), el('div', { className: 'addr', textContent: base }),
     option('주소 복사', '', false, (e) => copy(base, e.currentTarget.querySelector('b'))),
     info?.link != null ? option('휴대폰 연결 설정', 'Tailscale 계정, 자동으로 켜기', false, () => { closeSheet(); attempt(setupUI.phone)(); }) : null);
@@ -943,7 +1027,7 @@ function instructionsSheet(st) {
 const notifyCan = () => 'Notification' in window;
 const notifyOn = () => notifyCan() && store.get('notify') === '1' && Notification.permission === 'granted';
 function notifyNote() {
-  if (!notifyCan()) return DEVICE === 'ios' ? '아이폰은 홈 화면에 추가한 앱에서만 쓸 수 있습니다' : '이 브라우저에서는 쓸 수 없습니다';
+  if (!notifyCan()) return DEVICE !== 'ios' ? '이 브라우저에서는 쓸 수 없습니다' : installCan() ? `${APPLE}에서는 홈 화면에 추가한 앱에서만 쓸 수 있습니다 · 눌러서 추가하는 방법 보기` : `이 ${APPLE}에서는 쓸 수 없습니다(iOS 16.4 이상이어야 합니다)`;
   if (Notification.permission === 'denied') return '브라우저 설정에서 이 사이트의 알림이 막혀 있습니다. 허용한 뒤 다시 눌러 주세요';
   if (!notifyOn()) return '꺼짐 · 답변이 끝나면 이 기기에 알립니다';
   return store.get('push') === '1' ? '켜짐 · 앱을 닫아 두어도 이 기기에 알립니다' : '켜짐 · 앱이 뒤에 열려 있는 동안에만 알립니다';
@@ -985,6 +1069,7 @@ async function showNote(title, body, tag, data = {}) {
 let notifyBusy = false;
 const toggleNotify = attempt(async (e) => {
   if (notifyBusy) return;
+  if (!notifyCan() && DEVICE === 'ios' && installCan()) return installSheet();
   const small = e?.currentTarget?.querySelector('small');
   if (notifyOn()) { store.set('notify', null); pushOff(); }
   else if (notifyCan()) {
