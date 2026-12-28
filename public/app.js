@@ -931,7 +931,7 @@ function installSheet() {
     if (BROWSER === 'inapp') nodes.push(say('지금은 다른 앱 안에서 열린 화면이라 홈 화면에 추가할 수 없습니다. Chrome에서 열어 주세요.'),
       chrome("Chrome에서 열리면 첫 화면의 '설치하기'를 누르세요"), ...addr());
     else if (BROWSER === 'samsung') nodes.push(guide(['화면 아래 오른쪽의 ', key('menu'), strong('메뉴'), '를 누릅니다.'], [strong('현재 페이지 추가'), '를 누릅니다.'],
-      [strong('홈 화면'), '을 고르고 ', strong('추가'), '를 누릅니다.'], open), chrome('Chrome에서는 버튼 하나로 설치됩니다'));
+      [strong('홈 화면'), '을 고르고 ', strong('추가'), '를 누릅니다.', aside("'설치'라고 나오기도 합니다.")], open), chrome('Chrome에서는 버튼 하나로 설치됩니다'));
     else if (BROWSER === 'other') nodes.push(guide(['브라우저의 메뉴(', key('kebab', '점 세 개 단추'), ' 또는 ', key('menu', '줄 세 개 단추'), ')를 누릅니다.'],
       [strong('홈 화면에 추가'), '를 누릅니다.', aside("'앱 설치'나 '휴대폰에 추가'라고 나오기도 합니다.")], open), chrome('Chrome에서는 버튼 하나로 설치됩니다'));
     else nodes.push(guide(['Chrome 오른쪽 위의 ', key('kebab'), strong('메뉴'), '를 누릅니다.'], [strong('홈 화면에 추가'), '를 누릅니다.', aside("'앱 설치'라고 나오기도 합니다.")],
