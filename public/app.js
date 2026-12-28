@@ -918,10 +918,10 @@ function installSheet() {
         ['Safari에서 포켓LLM이 열리면 첫 화면의 ', strong('홈 화면에 추가해서 앱처럼 쓰기'), '를 누릅니다.']), ...addr());
     else if (BROWSER === 'safari') nodes.push(guide(
       [IPAD ? 'Safari 화면 위, 주소창 옆의 ' : 'Safari 화면 아래의 ', key('share'), strong('공유'), ' 버튼을 누릅니다.', aside('안 보이면 주소창 옆의 ', key('more', '점 세 개 단추'), '를 먼저 누른 뒤 공유를 누릅니다.')],
-      ['목록을 아래로 내려 ', key('addbox'), strong('홈 화면에 추가'), '를 누릅니다.'],
+      ['목록을 아래로 내려 ', key('addbox'), strong('홈 화면에 추가'), '를 누릅니다.', aside("목록에 없으면 '더 보기'를 먼저 누릅니다.")],
       ['오른쪽 위의 ', strong('추가'), '를 누릅니다.', aside('스위치가 보이면 켜진 그대로 둡니다.')], open));
     else nodes.push(guide(['주소창 옆이나 메뉴 안의 ', key('share'), strong('공유'), '를 누릅니다.'],
-      [key('addbox'), strong('홈 화면에 추가'), '를 누릅니다.'], [strong('추가'), '를 누릅니다.'], open),
+      [key('addbox'), strong('홈 화면에 추가'), '를 누릅니다.', aside("목록에 없으면 '더 보기'를 먼저 누릅니다.")], [strong('추가'), '를 누릅니다.'], open),
       hint("'홈 화면에 추가'가 보이지 않으면 아래 주소를 Safari로 열어서 해 주세요."), ...addr());
   } else {
     nodes.push(hint('홈 화면에 포켓LLM 아이콘이 생기고, 주소창 없이 앱처럼 열립니다. 앱을 닫아 두어도 답변 알림을 받을 수 있습니다.'));
