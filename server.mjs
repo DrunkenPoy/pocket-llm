@@ -2,6 +2,7 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import net from 'node:net';
+import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, extname } from 'node:path';
@@ -27,6 +28,16 @@ const VENDOR = {
 };
 // 수식 글꼴. katex.css가 fonts/…로 부른다. 정해진 이름 꼴만 받는다.
 const KATEX_FONT = /^\/vendor\/fonts\/(KaTeX_[A-Za-z0-9-]+\.woff2)$/;
+// 화면 파일들이 바뀌면 달라지는 표. 열려 있던 화면이 자기가 예전 것임을 알아채고 새로 받는 데 쓴다
+// (휴대폰에 설치한 앱은 한번 열면 며칠씩 화면을 다시 받지 않고 살아 있다).
+const UI_FILES = ['index.html', 'app.js', 'style.css', 'math.js', 'setup.js', 'sw.js'];
+let uiSeen = { at: 0, tag: '' };
+async function uiTag() {
+  if (Date.now() - uiSeen.at < 2000) return uiSeen.tag;
+  const parts = await Promise.all(UI_FILES.map((f) => stat(join(ROOT, 'public', f)).then((i) => `${i.size}-${Math.round(i.mtimeMs)}`, () => '-')));
+  uiSeen = { at: Date.now(), tag: createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 10) };
+  return uiSeen.tag;
+}
 const MAX_BODY = 40 * 1024 * 1024;
 const PREVIEW_CHARS = 20000; // 읽은 내용 보기에서 한 번에 보여 주는 글자 수
 const IMAGE_TYPES = ['image/jpeg', 'image/png'];
@@ -62,7 +73,7 @@ export function isLocal(req) {
 
 // defaultModel: 처음 여는 기기에서 골라 둘 모델(DEFAULT_MODEL). 없거나 설치되어 있지 않으면 Ollama가 알려 주는 첫 모델을 쓴다.
 // backup: 자동 백업 설정(lib/backup.mjs). awake: 일하는 동안 잠들지 않게 하는 장치(lib/awake.mjs).
-export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = readMemory, slowMs, extract = extractFiles, defaultModel = process.env.DEFAULT_MODEL, setup: setupOptions = {}, backup: backupOptions = {}, awake = createAwake({ shell: setupOptions.shell }) }) {
+export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = readMemory, slowMs, extract = extractFiles, defaultModel = process.env.DEFAULT_MODEL, setup: setupOptions = {}, backup: backupOptions = {}, awake = createAwake({ shell: setupOptions.shell }), pingMs = 5000 }) {
   const store = openStore(dbPath);
   const ollama = createOllama(ollamaUrl);
   const jobs = createJobs({ store, ollama, search, memory, slowMs, awake, instructions: () => store.getSetting('instructions') });
@@ -150,7 +161,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
       const def = (models.find((m) => m.name === defaultModel || m.name === `${defaultModel}:latest`) ?? models[0])?.name ?? null;
       // needs: 올렸을 때 쓸 메모리(어림), fit: 지금 여유 메모리에 들어가는지
       // attach: 첨부 파일에 쓸 수 있는 토큰 수와, 그 한도가 문맥(context) 때문인지 메모리(memory) 때문인지
-      return { models: models.map((m) => ({ ...m, needs: neededFor(m.size), fit: modelFit(m, mem, loaded), attach: attachBudget(m, mem, loaded, false) })), loaded, memory: mem, defaultModel: def, platform: process.platform };
+      return { models: models.map((m) => ({ ...m, needs: neededFor(m.size), fit: modelFit(m, mem, loaded), attach: attachBudget(m, mem, loaded, false) })), loaded, memory: mem, defaultModel: def, platform: process.platform, ui: await uiTag() };
     }],
     ['GET', /^\/api\/conversations$/, async () => {
       const active = new Set(jobs.activeIds());
@@ -300,7 +311,8 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
     const send = (type, data) => { res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`); if (type === 'done') res.end(); };
     const off = jobs.subscribe(id, send);
     if (!off) { send('idle', {}); return res.end(); }
-    const beat = setInterval(() => res.write(': ping\n\n'), 15000);
+    // 살아 있다는 신호. 화면은 이 신호가 한동안 오지 않으면 연결이 조용히 죽은 것으로 보고 다시 잇는다.
+    const beat = setInterval(() => res.write('event: ping\ndata: {}\n\n'), pingMs);
     res.on('close', () => { clearInterval(beat); off(); });
   }
 
@@ -341,9 +353,12 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
         try {
           const full = join(ROOT, file), info = await stat(full);
           // 바뀌지 않은 파일은 다시 보내지 않는다(304). 화면이 쓰는 라이브러리가 수백 KB라서, 열 때마다 다시 받으면 휴대폰에서 느리다.
-          const head = { etag: `"${info.size.toString(36)}-${Math.round(info.mtimeMs).toString(36)}"`, 'cache-control': 'no-cache' };
+          // 첫 화면에는 화면 버전을 적어 보낸다. 다른 화면 파일이 바뀌어도 첫 화면을 새로 받게 표(etag)에도 넣는다.
+          const ui = rel === '/index.html' ? await uiTag() : '';
+          const head = { etag: `"${info.size.toString(36)}-${Math.round(info.mtimeMs).toString(36)}${ui && '-' + ui}"`, 'cache-control': 'no-cache' };
           if (req.headers['if-none-match'] === head.etag) { res.writeHead(304, head); return res.end(); }
-          const data = await readFile(full);
+          let data = await readFile(full);
+          if (ui) data = Buffer.from(String(data).replace('__UI__', ui));
           res.writeHead(200, { ...head, 'content-type': TYPES[extname(rel)] ?? 'application/octet-stream' });
           return res.end(data);
         } catch (e) { if (e.code !== 'ENOENT') throw e; }

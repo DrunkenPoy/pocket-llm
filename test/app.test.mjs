@@ -75,7 +75,7 @@ async function fakeOllama() {
 async function setup(t, opts = {}) {
   const ollama = await fakeOllama();
   t.after(() => ollama.close());
-  const app = createApp({ ollamaUrl: ollama.url, search: opts.search ?? (async () => []), memory: opts.memory ?? (async () => ({ total: 32e9, available: 32e9 })), slowMs: opts.slowMs, extract: opts.extract, defaultModel: opts.defaultModel ?? '', setup: { serve: async () => null, ...opts.setup }, awake: opts.awake ?? { hold: () => () => {}, close() {} }, dbPath: opts.dbPath ?? ':memory:', backup: opts.backup });
+  const app = createApp({ ollamaUrl: ollama.url, search: opts.search ?? (async () => []), memory: opts.memory ?? (async () => ({ total: 32e9, available: 32e9 })), slowMs: opts.slowMs, extract: opts.extract, defaultModel: opts.defaultModel ?? '', setup: { serve: async () => null, ...opts.setup }, awake: opts.awake ?? { hold: () => () => {}, close() {} }, dbPath: opts.dbPath ?? ':memory:', pingMs: opts.pingMs, backup: opts.backup });
   const port = await listen(app.server);
   t.after(() => { app.server.closeAllConnections(); app.server.close(); });
   const base = `http://127.0.0.1:${port}`;
@@ -1595,6 +1595,29 @@ test('잠들지 않게 하기: 답변을 만드는 동안만 잡아 두고, 끝�
   const c = (await api('/chat', 'POST', { text: '셋', model: 'plain:1b' })).body;
   await done(c.conversation.id); await app.jobs.idle();
   assert.deepEqual([held, peak], [0, 2]);
+});
+
+test('열려 있던 화면이 스스로 알아챌 수 있게: 화면 버전을 알려 주고, 답변을 기다리는 연결에는 살아 있다는 신호를 보낸다', async (t) => {
+  const { ollama, api, base } = await setup(t, { pingMs: 30 });
+  // 첫 화면에 적어 보낸 버전과 서버가 알려 주는 지금 버전이 같다. 다르면 화면은 자기가 예전 것임을 안다.
+  const page = await fetch(base + '/'), html = await page.text();
+  const tag = /<meta name="pocket-ui" content="([0-9a-f]{10})">/.exec(html)?.[1];
+  assert.ok(tag, '첫 화면에 버전이 적혀 있다');
+  assert.equal((await api('/state')).body.ui, tag);
+  // 화면 파일이 바뀌면 첫 화면도 새로 받게, 바뀌지 않았으면 다시 받지 않게
+  const etag = page.headers.get('etag');
+  assert.ok(etag.includes(tag));
+  assert.equal((await fetch(base + '/', { headers: { 'if-none-match': etag } })).status, 304);
+  assert.equal((await fetch(base + '/', { headers: { 'if-none-match': etag.replace(tag, '0000000000') } })).status, 200);
+  // 모델을 올리느라 아무 글자도 오지 않는 동안에도 신호는 온다
+  ollama.loadDelay = 300;
+  const cid = (await api('/chat', 'POST', { text: '안녕', model: 'plain:1b' })).body.conversation.id;
+  const reader = (await fetch(`${base}/api/conversations/${cid}/stream`)).body.getReader();
+  let text = '';
+  for (;;) { const { value, done } = await reader.read(); if (done) break; text += new TextDecoder().decode(value); }
+  const beforeAnswer = text.slice(0, text.indexOf('event: delta'));
+  assert.ok(beforeAnswer.split('event: ping\ndata: {}\n\n').length - 1 >= 3, '답변이 나오기 전에도 신호가 여러 번 온다');
+  assert.match(text, /event: done/);
 });
 
 test('잠들지 않게 하기: 맥은 caffeinate를 띄워 두고, 윈도우는 설치 앱에 부탁한다', async () => {

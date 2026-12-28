@@ -12,15 +12,48 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 // 서버가 도는 컴퓨터를 부르는 말. 서버가 알려 준 것을 기억해 두었다가, 연결이 안 될 때의 안내에도 쓴다.
 const HOSTS = { darwin: '맥', win32: 'PC' };
 const host = () => HOSTS[store.get('platform')] ?? '컴퓨터';
+// 조회 요청 보내기. 앱이 뒤에 있는 사이 연결이 조용히 죽어 있으면, 브라우저는 그 죽은 연결에 다시 보내고 답을 기다리기만 한다.
+// 크롬은 10초 넘게 조용하던 연결에 새 요청이 실릴 때에만 연결이 살아 있는지 확인하고, 10초 안에 답이 없으면 연결을 버린 뒤
+// 기다리던 요청들을 새 연결로 다시 보내 준다. 그래서 첫 요청은 끊지 않고 두고, 그 확인이 되도록 일찍 시작되게 2.5초마다 하나씩 더 보낸다
+// (전에는 6초에 끊고 4초 뒤 다시 보내서, 재 보니 되살아나는 데 17초가 걸렸다). cache: 'no-store'가 없으면 같은 주소의 요청은
+// 브라우저가 앞의 것이 끝날 때까지 줄을 세워서 실제로는 나가지 않는다.
+// 요청이 기다릴 틈도 없이 바로 실패하면 정말 닿지 않는 것이므로 세 번 만에 그만둔다.
+const GET_AGAIN = [2500, 5000, 7500, 10000, 12500], GET_LIMIT = 22000;
+function get(url) {
+  return new Promise((resolve, reject) => {
+    const alive = new Set(), timers = new Set(); let over = false, fails = 0;
+    const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); };
+    const end = (fn, v) => { if (over) return; over = true; for (const t of timers) clearTimeout(t); for (const c of alive) c.abort(); fn(v); };
+    const one = (limit) => {
+      if (over) return;
+      const c = new AbortController(); alive.add(c);
+      if (limit) later(() => c.abort(), limit);
+      fetch(url, { signal: c.signal, cache: 'no-store' }).then((r) => { alive.delete(c); end(resolve, r); }, () => { // 답한 요청은 끊지 않는다(본문을 아직 읽어야 한다)
+        alive.delete(c);
+        if (over || c.signal.aborted) return; // 우리가 끊은 것
+        if (++fails >= 3) return end(reject);
+        if (!alive.size) later(() => one(5000), 700);
+      });
+    };
+    one(0);
+    for (const at of GET_AGAIN) later(() => one(5000), at);
+    later(() => end(reject), GET_LIMIT);
+  });
+}
+// 앱으로 막 돌아왔을 때는 다시 연결하는 데 몇 초가 걸릴 수 있다. 그동안에는 '연결할 수 없습니다' 대신 다시 연결하는 중이라고만 알린다.
+let wakeUntil = 0, rejoining = false;
+const waking = () => { wakeUntil = Date.now() + GET_LIMIT + 1000; };
+const rejoinText = () => `다시 연결하는 중입니다.${S.live ? ` 답변은 ${host()}에서 계속 만들어지고 있습니다.` : ''}`;
 async function api(path, { method = 'GET', body } = {}) {
   let res;
-  // 서버가 응답하지 않으면 한참 기다리게 되므로, 조회는 3.5초가 지나면 연결 안내부터 보여 주고 6초에서 끊는다.
+  // 서버가 응답하지 않으면 한참 기다리게 되므로, 조회는 3.5초가 지나면 연결 안내부터 보여 준다.
   // 보내기는 파일을 올리느라 오래 걸릴 수 있어 끊지 않는다.
-  const get = method === 'GET', slow = get && setTimeout(() => offline(true), 3500);
+  const isGet = method === 'GET', slow = isGet && setTimeout(() => { if (Date.now() < wakeUntil && $('offline').hidden) { rejoining = true; notice(rejoinText()); } else offline(true); }, 3500);
   try {
-    res = await fetch('/api' + path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body), signal: get ? AbortSignal.timeout(6000) : undefined });
+    res = isGet ? await get('/api' + path) : await fetch('/api' + path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
   } catch { throw Object.assign(new Error(`${host()}에 연결할 수 없습니다.`), { offline: true }); } finally { clearTimeout(slow); }
   if (!$('offline').hidden) offline(false);
+  if (rejoining) { rejoining = false; notice(); }
   const data = await res.json().catch(() => ({}));
   // 포켓LLM 서버가 꺼져 있으면 Tailscale이 대신 502~504를 돌려준다.
   const down = !data.error && res.status >= 502 && res.status <= 504;
@@ -64,8 +97,31 @@ function pickModel(name, think) {
   syncControls();
 }
 function setPlatform(name) { if (name && name !== store.get('platform')) { store.set('platform', name); if (!S.messages.length) renderAll(); } }
+// 이 화면을 받았을 때의 화면 버전(서버가 첫 화면에 적어 준다). 서버가 알려 주는 지금 버전과 다르면 화면 파일이 바뀐 것이다.
+// 휴대폰에 설치한 앱은 한번 열면 며칠씩 화면을 다시 받지 않으므로, 알아챘을 때 스스로 새로 받는다.
+// 읽던 화면이 갑자기 바뀌지 않게, 처음 열 때와 앱으로 돌아올 때만 확인한다. 쓰던 글이나 진행 중인 답변이 있으면 건드리지 않고 다음에 다시 본다.
+const UI = document.querySelector('meta[name="pocket-ui"]')?.content;
+const tried = { get: () => { try { return sessionStorage.getItem('uiTried'); } catch { return null; } }, set: (v) => { try { sessionStorage.setItem('uiTried', v); } catch {} } };
+const inUse = () => !!(S.live || S.sending || S.editing || $('input').value || S.photos.length || S.files.length || document.querySelector('dialog[open]'));
+const refill = () => new Promise((resolve) => { // 저장해 둔 화면 파일을 모두 새로 받게 한다(느린 연결에서 예전 파일이 다시 나오지 않게)
+  const sw = navigator.serviceWorker?.controller; if (!sw) return resolve();
+  const ch = new MessageChannel(), t = setTimeout(resolve, 8000);
+  ch.port1.onmessage = () => { clearTimeout(t); resolve(); };
+  sw.postMessage({ refresh: true }, [ch.port2]);
+});
+let updating = false, uiNow = null;
+async function checkUi() {
+  const now = uiNow;
+  if (!now || !UI || UI === '__UI__' || now === UI || updating) return;
+  if (tried.get() === now) return notice('새 버전이 있습니다. 앱을 완전히 닫았다가 다시 열면 적용됩니다.'); // 새로 받아 봤는데도 예전 화면이다
+  if (inUse()) return;
+  updating = true; tried.set(now);
+  await refill();
+  location.reload();
+}
 async function refreshState() {
   const st = await api('/state');
+  uiNow = st.ui;
   S.models = st.models; S.loaded = st.loaded; S.memory = st.memory;
   setPlatform(st.platform);
   // 처음 설치한 사람은 모델이 하나도 없을 수 있다. 받는 방법을 알려 주고, 받으면 안내를 내린다.
@@ -363,17 +419,24 @@ new ResizeObserver(() => { if (stick) toBottom(); }).observe($('messages'));
 new ResizeObserver(() => { document.documentElement.style.setProperty('--composer-h', $('composer').offsetHeight + 'px'); if (stick) toBottom(); }).observe($('composer'));
 
 /* ---------- 실시간 답변 ---------- */
-function detach() { S.live?.es.close(); clearTimeout(S.live?.timer); clearInterval(S.live?.tick); S.live = null; }
+const STREAM_QUIET = 12000; // 서버는 5초마다 살아 있다는 신호를 보낸다
+function detach() { S.live?.es.close(); clearTimeout(S.live?.timer); clearTimeout(S.live?.lost); clearInterval(S.live?.tick); S.live = null; }
 function attach(cid) {
   detach();
   const es = new EventSource(`/api/conversations/${cid}/stream`);
-  const live = S.live = { es, cid, phase: { phase: 'loading' }, timer: null, view: null };
+  const live = S.live = { es, cid, phase: { phase: 'loading' }, timer: null, view: null, heard: Date.now(), lost: null };
   const mine = () => S.live === live;
   const stamp = (p) => ({ ...p, startedAt: Date.now() - (p.elapsed ?? 0) });
-  live.tick = setInterval(() => { if (mine()) live.view?.paintPhase(); }, 1000);
+  live.tick = setInterval(() => {
+    if (!mine()) return;
+    live.view?.paintPhase();
+    // 한동안 아무 신호도 없으면 연결이 조용히 죽은 것이다(끊겼다는 알림조차 오지 않는다). 대화를 다시 읽어 새로 잇는다.
+    if (Date.now() - live.heard > STREAM_QUIET && document.visibilityState === 'visible') { live.heard = Date.now(); waking(); reload(cid); }
+  }, 1000);
   const paint = () => { live.timer = null; if (mine()) live.view?.update(live.phase); };
   const soon = () => { live.timer ??= setTimeout(paint, 80); };
-  const on = (type, fn) => es.addEventListener(type, (e) => { if (mine()) fn(JSON.parse(e.data)); });
+  const on = (type, fn) => es.addEventListener(type, (e) => { if (!mine()) return; live.heard = Date.now(); clearTimeout(live.lost); live.lost = null; fn(JSON.parse(e.data)); });
+  on('ping', () => {});
   on('snapshot', ({ message, phase }) => {
     const i = S.messages.findIndex((m) => m.id === message.id);
     if (i < 0) return reload(cid);
@@ -397,7 +460,8 @@ function attach(cid) {
   es.onerror = () => { // 끊기면 EventSource가 스스로 다시 잇고, snapshot으로 이어받는다.
     if (!mine()) return;
     if (es.readyState === EventSource.CLOSED) { detach(); syncControls(); settle(cid); }
-    else notice(`연결이 끊겨 다시 잇는 중입니다. 답변은 ${host()}에서 계속 만들어지고 있습니다.`);
+    // 금방 다시 이어지면 아무 말도 하지 않는다. 화면을 보고 있는데 한동안 이어지지 않을 때만 알린다.
+    else live.lost ??= setTimeout(() => { live.lost = null; if (mine() && es.readyState !== EventSource.OPEN && document.visibilityState === 'visible') notice(rejoinText()); }, 1500);
   };
   syncControls();
 }
@@ -735,10 +799,13 @@ function offline(on) {
   $('tsOpen').hidden = DEVICE !== 'android'; $('tsOpen').href = LINKS.android;
   retryTimer = setInterval(() => { if (document.visibilityState === 'visible') reconnect(); }, 4000);
 }
-async function reconnect() {
-  try { await refreshState(); } catch { return false; } // 연결되면 api()가 안내를 내린다
-  if (S.conv && !S.sending) reload(S.conv.id);
-  return true;
+let reconnecting = null; // 한 번에 하나만 묻는다(조회 하나가 오래 기다릴 수 있으므로 겹치지 않게)
+function reconnect() {
+  return reconnecting ??= (async () => {
+    try { await refreshState(); } catch { return false; } finally { reconnecting = null; } // 연결되면 api()가 안내를 내린다
+    if (S.conv && !S.sending) reload(S.conv.id);
+    return true;
+  })();
 }
 $('retryBtn').onclick = async (e) => {
   const b = e.currentTarget; b.disabled = true; b.textContent = '확인하는 중';
@@ -785,7 +852,7 @@ async function install() {
   try { await evt.prompt(); } catch { /* 이미 한 번 쓴 요청이면 브라우저 메뉴로 설치한다 */ }
 }
 $('installBtn').onclick = install;
-addEventListener('online', () => { if (!$('offline').hidden) reconnect(); });
+addEventListener('online', () => { waking(); if (!$('offline').hidden) reconnect(); });
 
 /* ---------- 처음 준비와 휴대폰 연결 (public/setup.js) ---------- */
 const setupUI = createSetupUI({ $, el, api, copy, report, host, onPlatform: setPlatform, onReady: () => refreshState().catch(report) });
@@ -1009,9 +1076,11 @@ vv?.addEventListener('resize', fit);
 // 앱으로 돌아왔을 때, 화면이 꺼진 동안 진행된 내용을 받아온다.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
+  waking();
+  if (S.live) S.live.heard = Date.now(); // 아래에서 다시 읽으니, 신호가 없었다고 한 번 더 읽지 않게
   if (S.conv && !S.sending) reload(S.conv.id);
-  refreshState().then(() => S.live || notice(), report);
+  refreshState().then(() => { S.live || notice(); checkUi(); }, report);
 });
 renderAll();
-attempt(async () => { if (await setupUI.check().catch(() => false)) return; await refreshState(); const last = takeLink() ?? store.get('conv'); if (last) { S.conv = { id: last }; await reload(last); } })();
+attempt(async () => { if (await setupUI.check().catch(() => false)) return; await refreshState(); checkUi(); const last = takeLink() ?? store.get('conv'); if (last) { S.conv = { id: last }; await reload(last); } })();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
