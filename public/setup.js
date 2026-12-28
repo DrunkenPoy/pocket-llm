@@ -65,9 +65,9 @@ export function createSetupUI({ $, el, api, copy, report, host, onPlatform, onRe
       return;
     }
     if (t?.ok) {
-      paint('done', () => [el('h1', { textContent: '준비가 끝났습니다' }), p(`이제 ${host()}에서 AI와 대화할 수 있습니다. 대화는 이 ${host()} 밖으로 나가지 않습니다.`),
+      paint(`done ${st.autostart?.on}`, () => [el('h1', { textContent: '준비가 끝났습니다' }), p(`이제 ${host()}에서 AI와 대화할 수 있습니다. 대화는 이 ${host()} 밖으로 나가지 않습니다.`),
         el('div', { className: 'row' }, btn('대화 시작', async () => { await post('cancel').catch(() => {}); close(); }),
-          st.link ? btn('휴대폰 연결하기', async () => { await post('cancel').catch(() => {}); open('phone'); }, true) : null)]);
+          st.link ? btn('휴대폰 연결하기', async () => { await post('cancel').catch(() => {}); open('phone'); }, true) : null), auto()]);
       return;
     }
     if (needEngine && !st.engine.installable) {
@@ -77,7 +77,7 @@ export function createSetupUI({ $, el, api, copy, report, host, onPlatform, onRe
     const first = !st.installed;
     picked ??= (st.catalog.find((m) => m.recommended && !m.installed) ?? st.catalog.find((m) => !m.installed) ?? st.catalog[0]).name;
     const cost = () => { const m = st.catalog.find((x) => x.name === picked); return `${m && !m.installed ? `받는 크기 ${size(m.size + (needEngine ? st.engine.size : 0))}. ` : ''}한 번만 받으면 되고, 그 뒤에는 인터넷 없이도 대화할 수 있습니다.`; };
-    paint(`pick ${t?.error ?? ''} ${needEngine} ${st.catalog.map((m) => +m.installed).join('')} ${st.engine.update}`, () => {
+    paint(`pick ${t?.error ?? ''} ${needEngine} ${st.catalog.map((m) => +m.installed).join('')} ${st.engine.update} ${st.autostart?.on}`, () => {
       const sub = p(cost(), 'hint');
       const list = el('div', { className: 'pick', role: 'radiogroup', ariaLabel: 'AI 모델' }, ...st.catalog.map((m) => {
         const radio = el('input', { type: 'radio', name: 'model', value: m.name, checked: m.name === picked, disabled: m.installed, onchange: () => { picked = m.name; sub.textContent = cost(); } });
@@ -90,7 +90,7 @@ export function createSetupUI({ $, el, api, copy, report, host, onPlatform, onRe
         p(first ? `이 ${host()}에서 돌아갈 AI를 받습니다. 버튼 한 번이면 됩니다.` : '받을 모델을 고르세요. 여러 개를 받아 두고 바꿔 가며 쓸 수 있습니다.'),
         all ? null : el('div', { className: 'row' }, btn(t?.error ? '다시 받기' : first ? '시작하기' : '받기', (e) => act('start', { model: picked })(e))),
         t?.error ? el('p', { className: 'setup-err', textContent: t.error, role: 'alert' }) : null, all ? null : sub, more,
-        st.engine.update ? el('div', { className: 'row' }, btn('AI 엔진 업데이트', act('start', { engineOnly: true }), true)) : null];
+        st.engine.update ? el('div', { className: 'row' }, btn('AI 엔진 업데이트', act('start', { engineOnly: true }), true)) : null, first ? auto() : null];
     });
   }
   const title = (name) => st.catalog.find((m) => m.name === name)?.title ?? name;
@@ -103,16 +103,18 @@ export function createSetupUI({ $, el, api, copy, report, host, onPlatform, onRe
     return rate > 0 ? `, ${left((t.total - t.done) / rate)} 남음` : '';
   }
 
+  // 컴퓨터를 켜면 자동으로 켜기. 설치 앱은 처음 켤 때 켜 두고, 여기서 끌 수 있다(앱 아이콘의 메뉴에도 있다).
+  const auto = () => st.autostart && el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: st.autostart.on, onchange: (e) => post('autostart', { on: e.target.checked }).catch(report) }),
+    el('span', {}, el('b', { textContent: `${josa(host(), '을', '를')} 켜면 포켓LLM도 자동으로 켜기` }), el('small', { textContent: `${josa(host(), '이', '가')} 켜져 있고 잠들지 않아야 휴대폰에서 쓸 수 있습니다. 로그인한 뒤에 켜집니다.` })));
+
   /* ---------- 휴대폰 연결 ---------- */
   function drawPhone() {
     const l = st.link;
     if (!l) return close();
     const head = el('h1', { textContent: '휴대폰 연결' });
-    const auto = () => st.autostart && el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: st.autostart.on, onchange: (e) => post('autostart', { on: e.target.checked }).catch(report) }),
-      el('span', {}, el('b', { textContent: `${josa(host(), '을', '를')} 켜면 포켓LLM도 자동으로 켜기` }), el('small', { textContent: `${josa(host(), '이', '가')} 켜져 있고 잠들지 않아야 휴대폰에서 쓸 수 있습니다.` })));
     const off = () => el('div', { className: 'row' }, btn('연결 끄기', act('link', { on: false }), true), btn('다른 계정으로 바꾸기', act('link', { logout: true }), true));
     const wait = (text) => [head, p(text), el('progress', {}), off()];
-    paint(['phone', l.on, l.state, l.url, l.user, l.error].join(' '), () => {
+    paint(['phone', l.on, l.state, l.url, l.user, l.error, st.autostart?.on].join(' '), () => {
       if (!l.on) return [head, p(`집 밖에서도 휴대폰으로 이 ${host()}의 AI를 쓸 수 있게 합니다. 내 기기끼리만 이어 주는 무료 서비스 Tailscale을 씁니다. 인터넷에 공개되지 않습니다.`), p('방화벽이 물어보면 허용을 눌러 주세요.', 'hint'), el('div', { className: 'row' }, btn('연결 시작', act('link', { on: true })))];
       if (l.state === 'login') return [head, p('Tailscale에 로그인하세요. 구글, 애플, 마이크로소프트 계정으로 바로 만들 수 있습니다. 로그인하고 돌아오면 다음 단계로 넘어갑니다.'), el('div', { className: 'row' }, link('Tailscale 로그인', l.url)), off()];
       if (l.state === 'https') return [head, p('마지막으로 암호화 연결(HTTPS)을 켜 주세요. 열리는 화면에서 켜기(Enable)를 누르면 됩니다. 계정마다 한 번만 하면 됩니다.'), el('div', { className: 'row' }, link('암호화 연결 켜기', l.url)), off()];

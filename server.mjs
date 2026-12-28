@@ -441,10 +441,12 @@ if (isMain) {
 
 // 설치 앱(맥의 메뉴 막대 앱, 윈도우의 작업 표시줄 앱)과 주고받는 통로.
 // 앱으로 보내는 것: 표준 출력에 "@pocket {JSON}" 한 줄(ready, autostart, 그리고 윈도우에서 잠들지 않게 해 달라는 awake). 앱이 보내는 것: 표준 입력에 "autostart on|off" 한 줄. 표준 입력이 닫히면 앱이 꺼진 것이다.
+// autostart의 quiet: 사용자가 누른 것이 아니라 처음 켤 때 넣는 기본값이라는 표시. 앱은 이때 시스템 설정 창을 띄우지 않는다.
+// onReport: 앱이 지금의 자동 실행 상태를 알려 왔을 때 부른다(lib/setup.mjs가 처음 한 번 켜 두는 데 쓴다).
 function connectShell() {
-  const shell = { autostart: null, onClose: () => process.exit(0), send: (m) => process.stdout.write(`@pocket ${JSON.stringify(m)}\n`),
-    setAutostart(on) { shell.autostart = on; shell.send({ type: 'autostart', on }); } };
-  createInterface({ input: process.stdin }).on('line', (line) => { const m = /^autostart (on|off)$/.exec(line.trim()); if (m) shell.autostart = m[1] === 'on'; }).on('close', () => shell.onClose());
+  const shell = { autostart: null, onReport: () => {}, onClose: () => process.exit(0), send: (m) => process.stdout.write(`@pocket ${JSON.stringify(m)}\n`),
+    setAutostart(on, { quiet = false } = {}) { shell.autostart = on; shell.send({ type: 'autostart', on, ...(quiet ? { quiet: true } : {}) }); } };
+  createInterface({ input: process.stdin }).on('line', (line) => { const m = /^autostart (on|off)$/.exec(line.trim()); if (m) { shell.autostart = m[1] === 'on'; shell.onReport(); } }).on('close', () => shell.onClose());
   process.stdout.on('error', () => {});
   return shell;
 }

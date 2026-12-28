@@ -18,6 +18,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 로그인할 때 자동으로 켜진 경우에는 브라우저를 띄우지 않는다.
         if let e = NSAppleEventManager.shared().currentAppleEvent, e.eventID == kAEOpenApplication,
            e.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem { wantOpen = false }
+        // 윈도우 앱과 같은 인자: --hidden이면 화면을 열지 않고 켠다.
+        if CommandLine.arguments.contains("--hidden") { wantOpen = false }
         let icon = NSImage(systemSymbolName: "bubble.left.and.text.bubble.right", accessibilityDescription: "포켓LLM")
         icon?.isTemplate = true
         status.button?.image = icon
@@ -98,7 +100,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 stateItem.title = "켜져 있음"
                 openItem.isEnabled = true
                 if wantOpen { wantOpen = false; openPage() }
-            case "autostart": setAuto(m["on"] as? Bool ?? false)
+            case "autostart": setAuto(m["on"] as? Bool ?? false, quiet: m["quiet"] as? Bool ?? false)
             default: break
             }
         }
@@ -128,9 +130,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // 맥이 켜질 때 자동으로 켜기 (시스템 설정 → 일반 → 로그인 항목에 나타난다)
     var isAuto: Bool { SMAppService.mainApp.status == .enabled }
-    func setAuto(_ on: Bool) {
+    // quiet: 처음 켤 때 서버가 넣는 기본값. 사용자가 누른 것이 아니므로 시스템 설정 창을 띄우지 않는다.
+    func setAuto(_ on: Bool, quiet: Bool = false) {
         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } } catch { NSLog("autostart: %@", "\(error)") }
-        if on && SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        if on && !quiet && SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
         tell(auto: isAuto)
     }
     func tell(auto: Bool) { try? input?.write(contentsOf: Data("autostart \(auto ? "on" : "off")\n".utf8)) }

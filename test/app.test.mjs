@@ -1078,7 +1078,8 @@ test('준비: 엔진 설치 → 실행 → 모델 받기, 휴대폰 연결', { s
   let s = make(); t.after(() => s.close());
   await s.boot();
   let st = await s.status();
-  assert.deepEqual([st.engine.ready, st.engine.found, st.engine.installable, st.installed, st.autostart.on, st.link.on], [false, false, true, 0, false, false]);
+  // 처음 켜면 컴퓨터를 켤 때 함께 켜지게 해 둔다
+  assert.deepEqual([st.engine.ready, st.engine.found, st.engine.installable, st.installed, st.autostart.on, st.link.on], [false, false, true, 0, true, false]);
 
   s.start({ model: 'gemma4:e2b' });
   assert.throws(() => s.start({ model: 'gemma4:e2b' }), /이미 받고/);
@@ -1099,9 +1100,9 @@ test('준비: 엔진 설치 → 실행 → 모델 받기, 휴대폰 연결', { s
   await until(() => held.at(-1) === '놓음', '취소하면 놓는다');
 
   assert.deepEqual(await s.phone(), { url: 'https://direct.ts.net', link: false }); // 휴대폰 연결을 켜기 전에는 직접 연결해 둔 주소
-  s.setAutostart(true); s.setLink({ on: true });
+  s.setAutostart(false); s.setLink({ on: true });
   st = await until(async () => { const x = await s.status(); return x.link.state === 'ready' && x; }, '연결');
-  assert.equal(st.link.url, 'https://x.ts.net'); assert.equal(st.autostart.on, true);
+  assert.equal(st.link.url, 'https://x.ts.net'); assert.equal(st.autostart.on, false);
   assert.deepEqual(await s.phone(), { url: 'https://x.ts.net', link: true });
   assert.match(readFileSync(linkLog, 'utf8'), /-dir .*home dir\/link -port 4321/);
   await s.close();
@@ -1111,9 +1112,45 @@ test('준비: 엔진 설치 → 실행 → 모델 받기, 휴대폰 연결', { s
   s = make(); // 다시 켜면 받아 둔 엔진이 뜨고, 켜 둔 휴대폰 연결도 이어진다
   await s.boot();
   await until(async () => { const x = await s.status(); return x.engine.ready && x.link.on && x.link.state === 'ready'; }, '다시 켜기');
+  assert.equal((await s.status()).autostart.on, false); // 사용자가 꺼 둔 자동 실행은 다시 켜지 않는다
   s.setLink({ logout: true });
   await until(async () => /logout/.test(readFileSync(linkLog, 'utf8')), '로그아웃');
   assert.equal((await s.status()).link.on, false);
+});
+
+test('자동 실행: 설치 앱을 처음 켤 때 한 번 켜 두고, 그 뒤로는 사용자가 정한 대로 둔다', async (t) => {
+  const dir = tmpDir(t), home = join(dir, 'home');
+  // 앱(메뉴 막대, 트레이)을 흉내 낸다. 서버가 켜라고 하면 켜고 지금 상태를 알려 준다.
+  const fakeShell = (on) => { const sh = { autostart: on, asked: [], onReport() {}, setAutostart(v, opt = {}) { sh.asked.push([v, !!opt.quiet]); sh.autostart = v; }, report(v) { sh.autostart = v; sh.onReport(); } }; return sh; };
+  const make = (shell, h = home) => createSetup({ ollama: createOllama('http://127.0.0.1:9'), home: h, find: () => null, log: () => {}, shell, serve: async () => null });
+  // 처음: 꺼져 있으면 조용히(시스템 설정 창 없이) 켠다
+  let sh = fakeShell(false), s = make(sh);
+  await s.boot(); t.after(() => s.close());
+  assert.deepEqual([sh.asked, (await s.status()).autostart.on], [[[true, true]], true]);
+  // 사용자가 화면에서 끄면 꺼지고, 다음에 켤 때 다시 켜지 않는다
+  s.setAutostart(false);
+  assert.deepEqual(sh.asked.at(-1), [false, false]);
+  await s.close();
+  sh = fakeShell(false); s = make(sh); await s.boot();
+  assert.deepEqual([sh.asked, (await s.status()).autostart.on], [[], false]);
+  await s.close();
+  // 앱이 상태를 늦게 알려 와도(서버가 먼저 준비된 경우) 그때 켠다. 한 번뿐이다.
+  const late = join(dir, 'late'); sh = fakeShell(null); s = make(sh, late); await s.boot();
+  assert.deepEqual([sh.asked, (await s.status()).autostart], [[], null]);
+  sh.report(false);
+  assert.deepEqual(sh.asked, [[true, true]]);
+  sh.report(false); sh.report(false); // 켜지 못했거나 사용자가 앱 메뉴에서 껐다
+  assert.deepEqual(sh.asked, [[true, true]]);
+  await s.close();
+  // 이미 켜져 있으면 건드리지 않는다
+  sh = fakeShell(true); s = make(sh, join(dir, 'on')); await s.boot();
+  assert.deepEqual([sh.asked, (await s.status()).autostart.on], [[], true]);
+  await s.close();
+  // 소스로 실행하면(앱이 없으면) 해당이 없다
+  const src = createSetup({ ollama: createOllama('http://127.0.0.1:9'), log: () => {} });
+  await src.boot();
+  assert.equal((await src.status()).autostart, null);
+  assert.throws(() => src.setAutostart(true), /이 실행 방식에서는 쓸 수 없습니다/);
 });
 
 test('휴대폰에서 열 주소: tailscale serve 설정에서 찾기', async () => {
