@@ -216,10 +216,13 @@ dialog::backdrop { background: #0007; }
 .opt.on { background: var(--accent-soft); }
 .opt b { font-weight: 600; display: block; line-height: 1.4; } .opt small { color: var(--muted); font-size: 13px; display: block; line-height: 1.5; }
 .opt.danger { color: var(--bad); }
+.opt > button:disabled { opacity: .55; }
 /* 설정 */
 #sheet .field { margin: 4px 12px 0; }
-#sheet .field textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 11px 14px; max-height: 40vh; overflow-y: auto; }
-#sheet .field textarea:focus-visible { outline: none; border-color: var(--accent); }
+#sheet .field textarea, #sheet .field input { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 11px 14px; }
+#sheet .field textarea { max-height: 40vh; overflow-y: auto; }
+#sheet .field input { width: 100%; font: inherit; color: inherit; min-height: 46px; }
+#sheet .field textarea:focus-visible, #sheet .field input:focus-visible { outline: none; border-color: var(--accent); }
 #sheet .field .row { align-items: center; justify-content: flex-end; margin-top: 8px; }
 #sheet .field .count { flex: 1; color: var(--muted); font-size: 13px; }
 #sheet .field .btn { min-height: 40px; }

@@ -1,7 +1,7 @@
 ﻿# 포켓LLM 서버를 윈도우에 로그인할 때 자동으로 켜고, 꺼지면 다시 켠다.
 #   powershell -ExecutionPolicy Bypass -File scripts\service.ps1 install | uninstall | start | stop | restart | status
 # 관리자 권한이 필요 없다. 시작프로그램 폴더에 바로 가기를 하나 만들고, 서버는 창 없이 뒤에서 돈다.
-# 설정(PORT, DEFAULT_MODEL, OLLAMA_URL, DB_PATH, BACKUP_KEEP, BACKUP_DIR)은 install 할 때의 환경 변수를 기억해 둔다.
+# 설정(PORT, REMOTE_PORT, DEFAULT_MODEL, OLLAMA_URL, DB_PATH, BACKUP_KEEP, BACKUP_DIR)은 install 할 때의 환경 변수를 기억해 둔다.
 # 이 파일은 윈도우에 들어 있는 PowerShell 5.1에서도 돌아야 한다(UTF-8 BOM으로 저장, 5.1에 없는 문법은 쓰지 않는다).
 param([Parameter(Position = 0)][string]$Command = '')
 $ErrorActionPreference = 'Stop'
@@ -72,7 +72,7 @@ switch ($Command) {
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
     $port = '8787'; if ($env:PORT) { $port = $env:PORT }
     $envs = [ordered]@{ PORT = $port }
-    foreach ($k in @('DEFAULT_MODEL', 'OLLAMA_URL', 'DB_PATH', 'BACKUP_KEEP', 'BACKUP_DIR')) {
+    foreach ($k in @('REMOTE_PORT', 'DEFAULT_MODEL', 'OLLAMA_URL', 'DB_PATH', 'BACKUP_KEEP', 'BACKUP_DIR')) {
       $val = [Environment]::GetEnvironmentVariable($k)
       if ($val) { $envs[$k] = $val }
     }

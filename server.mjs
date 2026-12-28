@@ -40,9 +40,14 @@ export function hostAllowed(host) {
   return name === 'localhost' || name === '127.0.0.1' || name.endsWith('.ts.net');
 }
 
-// 서버가 도는 컴퓨터에서 직접 연 요청인지. 설치와 연결 설정은 이때만 바꿀 수 있다.
+// 서버가 도는 컴퓨터에서 직접 연 요청인지. 설치와 연결 설정, 백업 설정은 이때만 바꿀 수 있다.
 // 다른 기기의 요청은 tailscale serve나 휴대폰 연결 프로그램(link/)이 넘겨주는데, 둘 다 X-Forwarded-For를 붙인다.
+// 다만 요청에 적힌 것만으로는 부족한 경우가 있다: userspace 방식의 tailscaled(scripts/tailnet.sh)는 테일넷의 기기가
+// 이 컴퓨터의 포트에 그대로 붙게 해 주므로, 그 기기가 주소 이름을 localhost로 꾸며 보낼 수 있다(2026-12-28에 실제로 확인).
+// 그래서 다른 기기용 문(far, REMOTE_PORT)을 따로 두고, 그 문으로 들어온 요청은 무엇이 적혀 있든 다른 기기로 다룬다.
+// tailnet.sh는 tailscaled가 그 문에만 붙을 수 있게 막는다.
 export function isLocal(req) {
+  if (req.far) return false;
   const name = URL.parse('http://' + req.headers.host)?.hostname;
   return (name === 'localhost' || name === '127.0.0.1') && !req.headers['x-forwarded-for'] && !req.headers['tailscale-user-login'];
 }
@@ -53,8 +58,9 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
   const store = openStore(dbPath);
   const ollama = createOllama(ollamaUrl);
   const jobs = createJobs({ store, ollama, search, memory, slowMs, awake, instructions: () => store.getSetting('instructions') });
-  const setup = createSetup({ ollama, port: () => server.address()?.port, awake, ...setupOptions });
-  const backup = createBackup({ dbPath, ...backupOptions });
+  const setup = createSetup({ ollama, port: () => server.address()?.port, ports: () => [far.address()?.port, server.address()?.port].filter(Boolean), awake, ...setupOptions });
+  // 백업 설정(켜기, 남길 개수, 다른 디스크의 폴더)은 대화와 같은 DB에 둔다. 프로그램 폴더 안에는 백업을 두지 못하게 한다.
+  const backup = createBackup({ dbPath, config: { get: store.getSetting, set: store.setSetting }, forbid: [ROOT], ...backupOptions });
 
   async function body(req) {
     if (!/^application\/json/.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'JSON 형식이 필요합니다.');
@@ -249,12 +255,24 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
       return { instructions: text, maxInstructions: MAX_INSTRUCTIONS };
     }],
     ['GET', /^\/api\/search$/, async (req) => ({ results: store.search((new URL(req.url, 'http://x').searchParams.get('q') ?? '').slice(0, 200)) })],
-    // 대화 백업. 폴더 위치는 서버가 도는 컴퓨터에서 볼 때만 알려 준다.
+    // 대화 백업. 상태 보기와 '지금 백업하기'는 어느 기기에서나 되고, 설정과 폴더 위치는 서버가 도는 컴퓨터에서 연 화면에서만 보고 바꾼다.
+    // (다른 기기가 백업을 끄거나 줄이거나 엉뚱한 폴더로 돌릴 수 없게 한다.)
     ['GET', /^\/api\/backup$/, async (req) => backupStatus(req)],
-    ['POST', /^\/api\/backup$/, async (req) => { const r = await backup.make({ manual: true }); return { ...(await backupStatus(req)), ...r }; }],
+    ['POST', /^\/api\/backup$/, async (req) => { const r = await backup.makeNow(); return { ...(await backupStatus(req)), ...r }; }],
+    ['PUT', /^\/api\/backup$/, async (req) => {
+      onlyLocal(req);
+      const b = await body(req), has = (k) => Object.hasOwn(b, k);
+      if ((has('on') && typeof b.on !== 'boolean') || (has('keep') && !(Number.isInteger(b.keep) && b.keep >= 1 && b.keep <= 60)) || (has('extra') && typeof b.extra !== 'string')) throw new HttpError(400, '잘못된 요청입니다.');
+      let extra = null;
+      if (has('extra')) extra = await backup.setExtra(b.extra);
+      if (has('on') || has('keep')) await backup.set({ on: has('on') ? b.on : undefined, keep: has('keep') ? b.keep : undefined });
+      return { ...(await backupStatus(req)), ...(extra ? { sameDisk: extra.sameDisk } : {}) };
+    }],
+    ['GET', /^\/api\/backup\/places$/, async (req) => { onlyLocal(req); return { places: await backup.places() }; }],
     // 처음 설치할 때의 준비와 설정(lib/setup.mjs). 서버가 도는 컴퓨터에서만 쓸 수 있다.
     ['GET', /^\/api\/setup$/, async (req) => { onlyLocal(req); return setup.status(); }],
-    ['GET', /^\/api\/setup\/phone$/, async (req) => { onlyLocal(req); return setup.phone(); }],
+    // serve: 직접 연결할 때 tailscale serve에 줄 포트(다른 기기용 문이 열려 있으면 그 포트).
+    ['GET', /^\/api\/setup\/phone$/, async (req) => { onlyLocal(req); return { ...(await setup.phone()), serve: far.address()?.port ?? server.address()?.port ?? null }; }],
     ['POST', /^\/api\/setup\/(start|cancel|link|autostart)$/, async (req, what) => {
       onlyLocal(req);
       const b = await body(req);
@@ -266,7 +284,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
     }],
   ];
   const onlyLocal = (req) => { if (!isLocal(req)) throw new HttpError(403, '포켓LLM이 설치된 컴퓨터에서만 바꿀 수 있습니다.'); };
-  const backupStatus = async (req) => ({ ...(await backup.status()), ...(backup.enabled && isLocal(req) ? { dir: backup.dir } : {}) });
+  const backupStatus = async (req) => ({ ...(await backup.status()), ...(backup.enabled && isLocal(req) ? { local: true, ...backup.where() } : {}) });
 
   function stream(req, res, id) {
     need(id);
@@ -326,15 +344,17 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
     throw new HttpError(404, '없는 주소입니다.');
   }
 
-  const server = http.createServer((req, res) => handle(req, res).catch((e) => {
+  const answer = (viaFar) => (req, res) => { if (viaFar) req.far = true; handle(req, res).catch((e) => {
     if (!e.status) console.error('[http]', req.method, req.url, e);
     if (res.headersSent) return res.destroy();
     // 예상한 오류(잘못된 요청, Ollama가 알려 준 오류)만 내용을 보여 준다. 그 밖의 오류는 파일 경로나 DB 메시지가 섞일 수 있어 로그에만 남긴다.
     const known = e.status || e.expose || e.reported;
     res.writeHead(e.status ?? (known ? 502 : 500), { 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ error: known ? e.message : '서버에서 오류가 났습니다. 잠시 뒤에 다시 시도해 주세요.' }));
-  }));
-  return { server, store, jobs, setup, backup, awake };
+  }); };
+  // server: 이 컴퓨터에서 여는 문. far: 다른 기기용 문(같은 화면과 API를 주지만, 이 컴퓨터에서만 되는 일은 받지 않는다).
+  const server = http.createServer(answer(false)), far = http.createServer(answer(true));
+  return { server, far, store, jobs, setup, backup, awake };
 }
 
 const portFree = (port) => new Promise((resolve) => {
@@ -374,9 +394,9 @@ if (isMain) {
   if (app) port = await freePort(port); else await waitForPort(port);
   const shell = app ? connectShell() : null;
   // 데이터베이스는 포트를 차지한 뒤에 연다. 기다리는 서버가 실행 중인 서버의 답변을 '중단'으로 표시하면 안 된다.
-  // BACKUP_KEEP: 남겨 둘 백업 개수(기본 7, 0이면 백업하지 않는다). BACKUP_DIR: 백업을 둘 폴더(기본은 DB 옆의 backups).
+  // BACKUP_KEEP: 설정 화면에서 정하지 않았을 때 남겨 둘 백업 개수(기본 7, 0이면 꺼진 채로 시작한다). BACKUP_DIR: 백업을 둘 폴더(기본은 DB 옆의 backups).
   const keep = Number(process.env.BACKUP_KEEP ?? 7);
-  const { server, setup, backup, awake } = createApp({
+  const { server, far, setup, backup, awake } = createApp({
     dbPath: process.env.DB_PATH ?? join(app ?? join(ROOT, 'data'), 'pocket.db'), ollamaUrl: process.env.OLLAMA_URL,
     setup: app ? { home: app, linkBin: process.env.POCKET_LINK || null, shell } : {},
     backup: { keep: Number.isInteger(keep) && keep >= 0 ? Math.min(keep, 60) : 7, ...(process.env.BACKUP_DIR ? { dir: process.env.BACKUP_DIR } : {}) },
@@ -389,6 +409,18 @@ if (isMain) {
     setup.boot().catch((e) => console.error('[setup]', e));
     backup.start();
   });
+  // 다른 기기용 문. Tailscale이 넘겨주는 요청을 이 포트로 받는다(기본은 PORT 다음 번호, REMOTE_PORT=0이면 열지 않는다).
+  // 설치 앱은 휴대폰 연결 프로그램(link/)이 요청마다 누구인지 확인해서 넘겨주므로 열지 않는다.
+  const remote = app ? 0 : Number(process.env.REMOTE_PORT ?? port + 1);
+  if (Number.isInteger(remote) && remote > 0 && remote < 65536 && remote !== port) {
+    let told = false;
+    far.on('error', (e) => {
+      if (!told) console.error(`${new Date().toISOString()} 다른 기기용 포트 ${remote}번을 열지 못해 기다립니다(${e.code}). 이 포트가 열려야 휴대폰에서 접속됩니다.`);
+      told = true; setTimeout(() => far.listen(remote, '127.0.0.1'), 10000).unref();
+    });
+    far.on('listening', () => console.log(`${new Date().toISOString()} 다른 기기용 포트: ${remote}`));
+    far.listen(remote, '127.0.0.1');
+  }
   process.on('exit', () => awake.close());
   if (shell) {
     let going = false;

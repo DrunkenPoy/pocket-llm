@@ -799,7 +799,7 @@ const phoneSheet = attempt(async () => {
   // 설치 앱인데 휴대폰 연결을 아직 끝내지 않았다면 그 화면으로 보낸다.
   if (!base && info.link != null) { closeSheet(); return setupUI.phone(); }
   if (!base) return openSheet(title(), el('p', { className: 'hint', textContent: `아직 휴대폰과 연결되어 있지 않습니다. 이 ${host()}에서 Tailscale을 연결한 뒤 다시 눌러 주세요.` }),
-    steps(['연결하기:', `Tailscale을 설치해 로그인하고, 터미널에서 tailscale serve --bg ${location.port || 80} 을 실행합니다.`], ['자세한 방법:', "README의 '휴대폰과 다른 PC에서 쓰기'에 있습니다."]));
+    steps(['연결하기:', `Tailscale을 설치해 로그인하고, 터미널에서 tailscale serve --bg ${info.serve ?? (location.port || 80)} 을 실행합니다.`], ['자세한 방법:', "README의 '휴대폰과 다른 PC에서 쓰기'에 있습니다."]));
   const conv = S.conv?.id && S.messages.length ? S.conv.id : null;
   openSheet(title(), el('p', { className: 'hint', textContent: `휴대폰 카메라로 QR 코드를 찍으면 ${conv ? '지금 보는 대화가' : '포켓LLM이'} 휴대폰에서 열립니다. 휴대폰의 Tailscale이 켜져 있어야 합니다.` }),
     el('div', { className: 'qr-box' }, qrCanvas(`${base}/${conv ? '#c=' + conv : ''}`)), el('div', { className: 'addr', textContent: base }),
@@ -888,29 +888,105 @@ function notifyDone(m) {
 navigator.serviceWorker?.addEventListener('message', (e) => { const id = e.data?.open; if (typeof id === 'string' && /^[\w-]{1,80}$/.test(id) && S.conv?.id !== id) openConv(id); });
 
 // 대화 백업: 서버가 하루에 한 번 만든다(lib/backup.mjs). 여기서는 상태를 보여 주고, 원하면 지금 만든다.
+// 설정(켜기, 보관 개수, 다른 디스크)은 서버가 도는 컴퓨터에서 연 화면에서만 바꿀 수 있다(b.local).
+const big = (n) => n >= 1e9 ? (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + 'GB' : size(n);
+const fact = (name, ...value) => el('li', {}, el('b', { textContent: name }), ...value);
+function extraNote(x) {
+  if (!x?.on) return '꺼짐';
+  if (x.error) return x.error;
+  return x.at ? `켜짐 · ${when(x.at)}에 확인 · ${x.count}개 보관 중` : '켜짐 · 곧 확인합니다';
+}
 function backupNote(b) {
-  if (!b.enabled) return '꺼져 있습니다';
-  if (b.error) return b.error;
-  return b.last ? `마지막 백업 ${when(b.last.at)} · ${b.count}개 보관 중` : '아직 없습니다. 켜 둔 지 1분쯤 지나면 처음 만듭니다';
+  if (!b.enabled) return '쓸 수 없습니다';
+  if (b.error || b.extra?.error) return b.error || b.extra.error;
+  if (!b.on) return '자동 백업 꺼짐' + (b.last ? ` · 마지막 백업 ${when(b.last.at)}` : '');
+  return b.last ? `마지막 백업 ${when(b.last.at)} · ${b.count}개 보관 중${b.extra?.on ? ' · 다른 디스크에도 저장' : ''}` : '아직 없습니다. 켜 둔 지 1분쯤 지나면 처음 만듭니다';
 }
 function backupSheet(b, note, bad) {
   const title = el('h2', { textContent: '대화 백업' });
-  if (!b.enabled) return openSheet(title, el('p', { className: 'hint', textContent: '백업이 꺼져 있습니다. 서버를 켤 때 BACKUP_KEEP을 0으로 주면 꺼집니다.' }), option('뒤로', '', false, settingsSheet));
-  const fact = (name, ...value) => el('li', {}, el('b', { textContent: name }), ...value);
+  if (!b.enabled) return openSheet(title, el('p', { className: 'hint', textContent: '이 서버에서는 백업을 쓸 수 없습니다.' }), option('뒤로', '', false, settingsSheet));
   const now = option('지금 백업하기', '', false, async () => {
     const btn = now.querySelector('button'); btn.disabled = true; btn.querySelector('b').textContent = '백업하는 중입니다';
     try { const r = await api('/backup', { method: 'POST' }); if ($('sheet').open) backupSheet(r, r.made ? '방금 백업했습니다.' : '마지막 백업 뒤로 바뀐 것이 없어 새로 만들지 않았습니다.'); }
     catch (e) { if ($('sheet').open) backupSheet(b, e.message, true); }
   });
+  const toggle = async (e) => {
+    e.currentTarget.disabled = true;
+    try { const r = await api('/backup', { method: 'PUT', body: { on: !b.on } }); if ($('sheet').open) backupSheet(r); }
+    catch (err) { if ($('sheet').open) backupSheet(b, err.message, true); }
+  };
   openSheet(title,
     el('p', { className: 'hint', textContent: `하루에 한 번, 대화가 바뀐 날에만 대화 전체(사진 포함)의 복사본을 만들고 최근 ${b.keep}개를 남깁니다. 복사본은 ${host()}에 저장됩니다.` }),
     el('ul', { className: 'facts' },
       fact('마지막 백업', b.last ? `${when(b.last.at)} (${size(b.last.size)})` : '아직 없음'),
       fact('보관 중', `${b.count}개${b.count ? `, 모두 ${size(b.size)}` : ''}`),
-      b.dir ? fact('폴더', el('code', { textContent: b.dir })) : null),
+      b.dir ? fact('폴더', el('code', { textContent: b.dir })) : null,
+      b.extraDir ? fact('다른 디스크', el('code', { textContent: b.extraDir })) : null,
+      b.local ? null : fact('자동 백업', b.on ? '켜짐' : '꺼짐'),
+      b.local ? null : fact('다른 디스크에도 저장', extraNote(b.extra))),
     note || b.error ? say(note || b.error, bad || (!note && !!b.error)) : null,
+    b.local ? option('자동 백업', b.on ? '켜짐 · 하루에 한 번 만듭니다' : '꺼짐 · 아래 버튼을 누를 때만 만듭니다', b.on, toggle) : null,
+    b.local ? option('보관 개수', `최근 ${b.keep}개`, false, () => keepSheet(b)) : null,
+    b.local ? option('다른 디스크에도 저장', extraNote(b.extra), b.extra.on && !b.extra.error, () => extraSheet(b)) : null,
     now, option('뒤로', '', false, settingsSheet),
-    el('p', { className: 'hint', textContent: "백업으로 되돌리는 방법은 README의 '대화 백업'에 있습니다." }));
+    el('p', { className: 'hint', textContent: "백업으로 되돌리는 방법은 README의 '대화 백업'에 있습니다." + (b.local ? '' : ` 백업 설정은 ${host()}에서 연 포켓LLM 화면에서 바꿀 수 있습니다.`) }));
+}
+function keepSheet(b) {
+  const pick = (n) => async () => { try { const r = await api('/backup', { method: 'PUT', body: { keep: n } }); if ($('sheet').open) backupSheet(r); } catch (e) { if ($('sheet').open) backupSheet(b, e.message, true); } };
+  openSheet(el('h2', { textContent: '보관 개수' }),
+    el('p', { className: 'hint', textContent: '대화가 바뀐 날마다 복사본이 하나씩 생깁니다. 줄이면 다음에 백업을 만들 때 오래된 것부터 지웁니다.' }),
+    ...[...new Set([3, 7, 14, 30, b.keep])].sort((x, y) => x - y).map((n) => option(`최근 ${n}개`, '', n === b.keep, pick(n))),
+    option('뒤로', '', false, () => backupSheet(b)));
+}
+// 다른 디스크에도 저장: 대화가 있는 디스크와 다른 디스크를 서버가 찾아 주고, 고르면 그 디스크에 폴더를 만들어 복사해 둔다.
+const PATH_HINT = { darwin: '/Volumes/디스크 이름/포켓LLM 백업', win32: 'E:\\포켓LLM 백업' };
+const extraSaved = (r, path) => {
+  if (!path) return ['다른 디스크에는 더 저장하지 않습니다. 이미 복사해 둔 파일은 그대로 있습니다.', false];
+  if (r.extra.error) return [r.extra.error, true];
+  return [r.sameDisk ? '저장했습니다. 다만 대화와 같은 디스크에 있는 폴더라서, 디스크가 고장 나면 함께 잃습니다.' : '이제 이곳에도 똑같이 복사합니다.', false];
+};
+async function extraSheet(b, note, bad) {
+  const title = () => el('h2', { textContent: '다른 디스크에도 저장' });
+  const intro = () => el('p', { className: 'hint', textContent: '백업을 만들 때마다 여기서 고른 곳에도 똑같이 복사합니다. 대화가 있는 디스크가 고장 나거나 없어져도 복사본이 남습니다.' });
+  openSheet(title(), intro(), el('p', { className: 'hint', textContent: '디스크를 찾는 중입니다.' }));
+  let places;
+  try { places = (await api('/backup/places')).places; } catch (e) { if ($('sheet').open) backupSheet(b, e.message, true); return; }
+  if (!$('sheet').open) return;
+  const pick = (path) => async (e) => {
+    const btn = e.currentTarget; btn.disabled = true; btn.querySelector('b').textContent = path ? '확인하는 중입니다' : '끄는 중입니다';
+    try { const r = await api('/backup', { method: 'PUT', body: { extra: path } }); if ($('sheet').open) backupSheet(r, ...extraSaved(r, path)); }
+    catch (err) { if ($('sheet').open) extraSheet(b, err.message, true); }
+  };
+  const rows = places.map((p) => {
+    const name = p.kind === 'home' ? `${host()}의 홈 폴더` : p.label;
+    if (!p.readOnly) return option(name, `여유 ${big(p.free)} · ${p.path}`, p.path === b.extraDir, pick(p.path));
+    const row = option(name, '읽기 전용 디스크라 쓸 수 없습니다', false, null); row.querySelector('button').disabled = true; return row;
+  });
+  openSheet(title(), intro(),
+    b.extraDir ? el('ul', { className: 'facts' }, fact('지금 폴더', el('code', { textContent: b.extraDir })), fact('상태', extraNote(b.extra))) : null,
+    note ? say(note, bad) : null,
+    rows.length ? null : el('p', { className: 'hint', textContent: '대화와 다른 디스크가 보이지 않습니다. 외장 디스크를 연결한 뒤 다시 열거나, 아래에서 폴더 위치를 직접 적어 주세요.' }),
+    ...rows,
+    option('폴더 위치 직접 적기', '클라우드에 올라가는 폴더나 네트워크 디스크도 됩니다', false, () => pathSheet(b)),
+    b.extraDir ? option('끄기', '', false, pick('')) : null,
+    option('뒤로', '', false, () => backupSheet(b)));
+}
+function pathSheet(b) {
+  const input = el('input', { type: 'text', value: b.extraDir ?? '', placeholder: PATH_HINT[store.get('platform')] ?? '/mnt/disk/포켓LLM 백업', autocomplete: 'off', spellcheck: false });
+  input.setAttribute('aria-label', '폴더 위치'); input.setAttribute('autocapitalize', 'off');
+  const err = say('', true); err.hidden = true; err.setAttribute('role', 'alert');
+  const save = el('button', { type: 'button', className: 'btn', textContent: '저장' });
+  save.onclick = async () => {
+    const path = input.value.trim();
+    if (!path) return input.focus();
+    save.disabled = true; save.textContent = '확인하는 중'; err.hidden = true;
+    try { const r = await api('/backup', { method: 'PUT', body: { extra: path } }); if ($('sheet').open) backupSheet(r, ...extraSaved(r, path)); }
+    catch (e) { err.textContent = e.message; err.hidden = false; save.disabled = false; save.textContent = '저장'; }
+  };
+  input.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) save.click(); };
+  openSheet(el('h2', { textContent: '폴더 위치 직접 적기' }),
+    el('p', { className: 'hint', textContent: `${host()}에 있는 폴더의 위치를 맨 앞부터 적어 주세요. 없는 폴더는 새로 만듭니다.` }),
+    el('div', { className: 'field' }, input, el('div', { className: 'row' }, el('button', { type: 'button', className: 'btn ghost', textContent: '취소', onclick: () => extraSheet(b) }), save)), err);
 }
 
 /* ---------- 화면 높이(키보드)와 시작 ---------- */

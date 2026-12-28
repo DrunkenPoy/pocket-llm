@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readMemory } from '../lib/memory.mjs';
@@ -11,7 +11,8 @@ import { createApp, hostAllowed, waitForPort } from '../server.mjs';
 import { openStore } from '../lib/db.mjs';
 import { createSetup, recommend, download, catalogFor } from '../lib/setup.mjs';
 import { serveUrl, findServeUrl } from '../lib/tailnet.mjs';
-import { createBackup } from '../lib/backup.mjs';
+import { createBackup, runDisk, FOLDER } from '../lib/backup.mjs';
+import { parseMounts, places as diskPlaces } from '../lib/backup-disk.mjs';
 import { createAwake } from '../lib/awake.mjs';
 import { createOllama } from '../lib/ollama.mjs';
 import { createHash } from 'node:crypto';
@@ -1070,7 +1071,7 @@ test('준비: 엔진 설치 → 실행 → 모델 받기, 휴대폰 연결', { s
   const linkBin = join(dir, 'link'), linkLog = join(dir, 'link.txt');
   writeFileSync(linkBin, `#!/bin/sh\necho "$@" > "${linkLog}"\necho '{"state":"ready","url":"https://x.ts.net"}'\nwhile read -r l; do echo "$l" >> "${linkLog}"; done\necho end >> "${linkLog}"\n`); chmodSync(linkBin, 0o755);
   const held = []; // 받는 동안 컴퓨터가 잠들지 않게 잡았다가 놓는지
-  const make = () => createSetup({ ollama: createOllama(`http://127.0.0.1:${port}`), home, linkBin, port: () => 4321, url, find: () => null, log: () => {}, awake: { hold() { held.push('잡음'); return () => held.push('놓음'); } }, serve: async (port) => port === 4321 ? 'https://direct.ts.net' : null,
+  const make = () => createSetup({ ollama: createOllama(`http://127.0.0.1:${port}`), home, linkBin, port: () => 4321, url, find: () => null, log: () => {}, awake: { hold() { held.push('잡음'); return () => held.push('놓음'); } }, serve: async (ports) => ports.includes(4321) ? 'https://direct.ts.net' : null,
     catalog: catalogFor('linux', 'x64'), spec: { file: 'e.tgz', size: tgz.length, room: 1, sha256: createHash('sha256').update(tgz).digest('hex') }, shell: { autostart: false, setAutostart(on) { this.autostart = on; } } });
   let s = make(); t.after(() => s.close());
   await s.boot();
@@ -1118,6 +1119,9 @@ test('휴대폰에서 열 주소: tailscale serve 설정에서 찾기', async ()
   const cfg = { TCP: { 443: { HTTPS: true } }, Web: { 'My-Mac.tail0abc.ts.net:443': web('http://127.0.0.1:8787') } };
   assert.equal(serveUrl(cfg, 8787), 'https://my-mac.tail0abc.ts.net');
   assert.equal(serveUrl(cfg, 9000), null); // 다른 프로그램으로 넘기는 주소는 쓰지 않는다
+  // 서버의 문이 둘이면(다른 기기용, 이 컴퓨터용) 어느 쪽으로 넘겨도 찾는다.
+  const farCfg = { TCP: { 443: { HTTPS: true } }, Web: { 'my-mac.tail0abc.ts.net:443': web('http://127.0.0.1:8788') } };
+  assert.deepEqual([serveUrl(farCfg, [8788, 8787]), serveUrl(cfg, [8788, 8787]), serveUrl(farCfg, 8787), serveUrl(farCfg, []), serveUrl(farCfg, [878])], ['https://my-mac.tail0abc.ts.net', 'https://my-mac.tail0abc.ts.net', null, null, null]);
   assert.equal(serveUrl({ TCP: { 8443: { HTTPS: true } }, Web: { 'a.b.ts.net:8443': web('http://localhost:8787/') } }, 8787), 'https://a.b.ts.net:8443');
   assert.equal(serveUrl({ Foreground: { s1: cfg } }, 8787), 'https://my-mac.tail0abc.ts.net');
   assert.equal(serveUrl({ TCP: { 80: { HTTP: true } }, Web: { 'a.b.ts.net:80': web('http://127.0.0.1:8787') } }, 8787), null); // HTTPS만
@@ -1133,12 +1137,35 @@ test('휴대폰에서 열 주소: tailscale serve 설정에서 찾기', async ()
   assert.equal(await findServeUrl(8787, { list: [['a']], run: () => new Promise(() => {}), limit: 30 }), null);
 });
 
+test('보안: 다른 기기용 문으로 들어온 요청은 주소 이름을 꾸며도 이 컴퓨터에서 연 것으로 치지 않는다', async (t) => {
+  const dir = mkdtempSync(join(os.tmpdir(), 'pocket-far-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { app, api } = await setup(t, { dbPath: join(dir, 'pocket.db'), setup: { serve: async () => 'https://my-mac.tail0abc.ts.net' } });
+  t.after(() => app.store.close());
+  const port = await listen(app.far); t.after(() => { app.far.closeAllConnections(); app.far.close(); });
+  // 테일넷의 기기가 포트에 직접 붙어, 이 컴퓨터에서 보낸 것처럼(주소 이름은 이 컴퓨터, 넘겨받은 표시 없음) 꾸민 요청
+  const far = async (path, method = 'GET', body) => { const res = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) }); return { status: res.status, body: await res.json().catch(() => null) }; };
+  // 화면과 대화는 다른 기기에서도 그대로 쓴다.
+  assert.deepEqual([(await far('/')).status, (await far('/api/conversations')).status, (await far('/api/state')).status], [200, 200, 200]);
+  // 이 컴퓨터에서만 되는 일은 받지 않는다.
+  for (const [path, method, body] of [['/api/setup', 'GET'], ['/api/setup/phone', 'GET'], ['/api/setup/start', 'POST', { model: 'x' }], ['/api/setup/link', 'POST', { on: true }], ['/api/setup/autostart', 'POST', { on: true }],
+    ['/api/backup', 'PUT', { on: false }], ['/api/backup', 'PUT', { keep: 1 }], ['/api/backup', 'PUT', { extra: join(dir, 'elsewhere') }], ['/api/backup/places', 'GET']]) assert.equal((await far(path, method, body)).status, 403, `${method} ${path}`);
+  const seen = (await far('/api/backup')).body;
+  assert.deepEqual([seen.enabled, 'dir' in seen, 'extraDir' in seen, 'local' in seen, existsSync(join(dir, 'elsewhere'))], [true, false, false, false, false]);
+  // 같은 요청이 이 컴퓨터용 문에서는 된다. 휴대폰에서 열 주소를 찾을 때는 두 문의 포트를 모두 본다.
+  assert.deepEqual([(await api('/setup/phone')).status, (await api('/backup')).body.local, (await api('/backup', 'PUT', { keep: 3 })).body.keep], [200, true, 3]);
+  const asked = []; const both = await setup(t, { setup: { serve: async (ports) => { asked.push(ports); return null; } } });
+  const p2 = await listen(both.app.far); t.after(() => { both.app.far.closeAllConnections(); both.app.far.close(); });
+  assert.equal((await both.api('/setup/phone')).body.serve, p2); // 화면의 안내도 다른 기기용 포트를 알려 준다
+  assert.deepEqual(asked, [[p2, both.app.server.address().port]]);
+});
+
 test('휴대폰에서 열 주소: 이 컴퓨터에서 연 화면에만 알려 준다', async (t) => {
   const { api } = await setup(t, { setup: { serve: async () => 'https://my-mac.tail0abc.ts.net' } });
-  assert.deepEqual((await api('/setup/phone')).body, { url: 'https://my-mac.tail0abc.ts.net', link: null });
+  const local = (await api('/setup/phone')).body;
+  assert.deepEqual([local.url, local.link, local.serve > 0], ['https://my-mac.tail0abc.ts.net', null, true]); // serve: 직접 연결할 때 tailscale serve에 줄 포트
   assert.equal((await api('/setup/phone', 'GET', undefined, { 'x-forwarded-for': '100.64.0.9' })).status, 403);
   const none = await setup(t);
-  assert.deepEqual((await none.api('/setup/phone')).body, { url: null, link: null });
+  assert.deepEqual((({ url, link }) => ({ url, link }))((await none.api('/setup/phone')).body), { url: null, link: null });
 });
 
 test('내 지시문: 저장해 두면 모든 답변에 함께 전달되고, 비우면 빠진다', async (t) => {
@@ -1214,7 +1241,7 @@ test('대화 백업: 바뀐 날에만 만들고 최근 것만 남기며, 복사�
   let day = new Date(2026, 0, 1, 9);
   const errors = [], b = createBackup({ dbPath, keep: 2, now: () => day, log: (...a) => errors.push(a) });
   const files = () => readdirSync(where).sort();
-  assert.deepEqual(await b.status(), { enabled: true, keep: 2, count: 0, last: null, size: 0, busy: false, error: null });
+  assert.deepEqual(await b.status(), { enabled: true, on: true, keep: 2, count: 0, last: null, size: 0, busy: false, error: null, extra: { on: false } });
 
   add('첫 대화');
   await b.tick(); // 서버가 켜진 뒤 처음
@@ -1256,12 +1283,144 @@ test('대화 백업: 바뀐 날에만 만들고 최근 것만 남기며, 복사�
   await retry.tick(); await retry.tick();
   assert.equal(tried, 2);
 
-  // 켜지 않은 경우: 메모리 DB, 0개 보관
-  for (const off of [createBackup({ dbPath: ':memory:' }), createBackup({ dbPath, keep: 0 })]) {
-    assert.deepEqual(await off.status(), { enabled: false });
-    await assert.rejects(off.make(), /꺼져/);
-    off.start(); off.stop();
+  // 쓸 수 없는 경우: 메모리 DB
+  const none = createBackup({ dbPath: ':memory:' });
+  assert.deepEqual(await none.status(), { enabled: false });
+  await assert.rejects(none.make(), /꺼져/); await assert.rejects(none.set({ on: true }), /꺼져/); await assert.rejects(none.setExtra('/x'), /꺼져/);
+  assert.deepEqual(await none.places(), []);
+  none.start(); none.stop();
+});
+
+test('대화 백업 설정: 끄고 켜기와 남길 개수를 바꿀 수 있고, 바꾼 값은 남는다', async (t) => {
+  const dir = mkdtempSync(join(os.tmpdir(), 'pocket-backup-set-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'pocket.db'), where = join(dir, 'backups');
+  const store = openStore(dbPath); t.after(() => { try { store.close(); } catch { /* 이미 닫음 */ } });
+  const add = (title) => { const c = store.createConversation({ title, model: 'm', think: null, webSearch: false }); store.setLeaf(c.id, store.addMessage({ conversationId: c.id, role: 'user', content: title }).id); };
+  const config = { get: store.getSetting, set: store.setSetting }, files = () => (existsSync(where) ? readdirSync(where).sort() : []);
+  let day = new Date(2026, 0, 1, 9);
+  // 서버를 켤 때 0개로 주면(BACKUP_KEEP=0) 꺼진 채로 시작한다. 저절로는 만들지 않지만 직접 누르면 만든다.
+  const b = createBackup({ dbPath, keep: 0, config, now: () => day, log: () => {} });
+  assert.deepEqual((({ enabled, on, keep }) => ({ enabled, on, keep }))(await b.status()), { enabled: true, on: false, keep: 7 });
+  add('하나'); await b.tick();
+  assert.deepEqual([files(), await b.make()], [[], { made: false, why: 'off' }]);
+  assert.deepEqual(await b.makeNow(), { made: true });
+  assert.deepEqual(files(), ['pocket-2026-01-01.db']);
+  // 켜면 바로 한 번 확인하고, 그 뒤로는 날마다 만든다.
+  day = new Date(2026, 0, 2, 9); add('둘');
+  await b.set({ on: true, keep: 2 });
+  assert.deepEqual(files(), ['pocket-2026-01-01.db', 'pocket-2026-01-02.db']);
+  day = new Date(2026, 0, 3, 9); add('셋'); await b.tick();
+  assert.deepEqual(files(), ['pocket-2026-01-02.db', 'pocket-2026-01-03.db']);
+  // 줄이면 다음에 만들 때 오래된 것부터 지운다. 설정은 DB에 남아서 서버를 다시 켜도 같다.
+  await b.set({ keep: 1 });
+  assert.deepEqual(files(), ['pocket-2026-01-02.db', 'pocket-2026-01-03.db']);
+  const again = createBackup({ dbPath, keep: 7, config, now: () => day, log: () => {} });
+  assert.deepEqual((({ on, keep }) => ({ on, keep }))(await again.status()), { on: true, keep: 1 });
+  day = new Date(2026, 0, 4, 9); add('넷'); await again.tick();
+  assert.deepEqual(files(), ['pocket-2026-01-04.db']);
+  await again.set({ on: false });
+  day = new Date(2026, 0, 5, 9); add('다섯'); await again.tick();
+  assert.deepEqual(files(), ['pocket-2026-01-04.db']);
+  // 이상한 값이 저장되어 있으면 기본값으로 읽는다.
+  store.setSetting('backup.keep', '9999'); store.setSetting('backup.on', '1');
+  assert.deepEqual((({ on, keep }) => ({ on, keep }))(await again.status()), { on: true, keep: 7 });
+});
+
+test('대화 백업: 다른 디스크의 폴더에도 똑같이 두고, 그 디스크가 빠지면 알리고 다시 연결되면 이어서 복사한다', async (t) => {
+  const dir = mkdtempSync(join(os.tmpdir(), 'pocket-backup-main-')), other = mkdtempSync(join(os.tmpdir(), 'pocket-backup-other-'));
+  t.after(() => { rmSync(dir, { recursive: true, force: true }); rmSync(other, { recursive: true, force: true }); });
+  const dbPath = join(dir, 'pocket.db'), where = join(dir, 'backups'), extra = join(other, FOLDER), program = join(dir, 'program');
+  const store = openStore(dbPath); t.after(() => { try { store.close(); } catch { /* 이미 닫음 */ } });
+  const add = (title) => { const c = store.createConversation({ title, model: 'm', think: null, webSearch: false }); store.setLeaf(c.id, store.addMessage({ conversationId: c.id, role: 'user', content: title }).id); };
+  const files = (d) => (existsSync(d) ? readdirSync(d).sort() : null), same = (name) => readFileSync(join(where, name)).equals(readFileSync(join(extra, name)));
+  let day = new Date(2026, 0, 1, 9); const logs = [];
+  const b = createBackup({ dbPath, keep: 2, config: { get: store.getSetting, set: store.setSetting }, forbid: [program], now: () => day, log: (...a) => logs.push(a) });
+
+  // 정하는 순간 폴더를 만들고, 이미 있는 복사본부터 보낸다.
+  add('첫날'); await b.tick();
+  const set = await b.setExtra(extra);
+  assert.deepEqual([set.to, set.sameDisk, set.free > 0], [extra, true, true]); // 시험에서는 둘 다 임시 폴더라 같은 디스크다
+  assert.deepEqual(files(extra), ['pocket-2026-01-01.db']);
+  assert.ok(same('pocket-2026-01-01.db'));
+  let st = await b.status();
+  assert.deepEqual([st.extra.on, st.extra.error, st.extra.count, st.extra.last.name], [true, null, 1, 'pocket-2026-01-01.db']);
+  assert.deepEqual(b.where(), { dir: where, extraDir: extra });
+  // 같은 날 다시 만든 복사본은 크기가 같아도 새로 보낸다.
+  add('첫날의 둘째'); assert.deepEqual(await b.makeNow(), { made: true });
+  assert.ok(same('pocket-2026-01-01.db'));
+  // 날마다 만든 것을 따라 보내고, 그쪽에서도 최근 것만 남긴다. 남의 파일은 건드리지 않는다.
+  writeFileSync(join(extra, 'notes.txt'), '남의 파일'); writeFileSync(join(extra, 'pocket-making-1.tmp'), '만들다 만 것');
+  day = new Date(2026, 0, 2, 9); add('둘째 날'); await b.tick();
+  day = new Date(2026, 0, 3, 9); add('셋째 날'); await b.tick();
+  assert.deepEqual(files(extra), ['notes.txt', 'pocket-2026-01-02.db', 'pocket-2026-01-03.db']);
+  assert.ok(same('pocket-2026-01-02.db') && same('pocket-2026-01-03.db'));
+  assert.deepEqual(logs, []);
+
+  // 디스크가 빠진 동안: 기본 백업은 그대로 만들고, 이유를 알리고, 같은 이름의 폴더를 새로 만들지 않는다.
+  renameSync(other, other + '-away');
+  day = new Date(2026, 0, 4, 9); add('넷째 날'); await b.tick();
+  assert.deepEqual([files(where), files(extra)], [['pocket-2026-01-03.db', 'pocket-2026-01-04.db'], null]);
+  st = await b.status();
+  assert.match(st.extra.error, /찾을 수 없습니다/); assert.equal(st.error, null); assert.equal(logs.length, 1);
+  await b.tick(); assert.equal(logs.length, 2); // 한 시간 뒤 다시 해 본다
+  // 다시 연결되면 그사이 만든 것을 이어서 보낸다.
+  renameSync(other + '-away', other); await b.tick();
+  assert.deepEqual(files(extra), ['notes.txt', 'pocket-2026-01-03.db', 'pocket-2026-01-04.db']);
+  assert.equal((await b.status()).extra.error, null);
+  await b.tick(); assert.equal(logs.length, 2);
+
+  // 기본 폴더의 복사본을 잃어도 다른 디스크의 것은 남는다(그쪽 기준으로 최근 것만 남긴다).
+  for (const f of files(where)) rmSync(join(where, f));
+  day = new Date(2026, 0, 5, 9); add('다섯째 날'); await b.tick();
+  assert.deepEqual([files(where), files(extra)], [['pocket-2026-01-05.db'], ['notes.txt', 'pocket-2026-01-04.db', 'pocket-2026-01-05.db']]);
+  const old = openStore(join(extra, 'pocket-2026-01-04.db')); // 그 복사본만으로 대화가 열린다
+  assert.equal(old.listConversations().length, 5); old.close();
+
+  // 받아 주지 않는 곳: 전체 위치가 아닌 것, 기본 백업 폴더와 그 안, 파일, 프로그램 폴더 안, 쓸 수 없는 곳. 거절하면 설정은 그대로다.
+  writeFileSync(join(other, 'file.txt'), 'x');
+  for (const [bad, why] of [['backups/again', /맨 앞부터/], [where, /기본 백업 폴더/], [join(where, 'in'), /기본 백업 폴더/], [join(other, 'file.txt'), /폴더가 아닙니다/], [join(other, 'file.txt', 'in'), /폴더가 아닙니다/], [join(program, 'public', 'x'), /프로그램 폴더/], [7, /잘못된/]]) await assert.rejects(b.setExtra(bad), why, String(bad));
+  assert.deepEqual([b.where().extraDir, existsSync(join(where, 'in')), existsSync(join(program, 'public'))], [extra, false, false]);
+  if (process.platform !== 'win32' && process.getuid() !== 0) { // 권한으로 막는 것은 윈도우와 관리자에게는 통하지 않는다
+    const locked = join(other, 'locked'); mkdirSync(locked); chmodSync(locked, 0o500);
+    try { await assert.rejects(b.setExtra(join(locked, 'in')), /쓸 수 없습니다/); } finally { chmodSync(locked, 0o700); }
   }
+  // ~로 시작하면 홈 폴더로 읽는다. 끄면 더 보내지 않고, 보내 둔 것은 그대로 둔다.
+  const homey = createBackup({ dbPath, keep: 2, home: other, config: { get: store.getSetting, set: store.setSetting }, now: () => day, log: () => {} });
+  assert.equal((await homey.setExtra('~/집 안의 폴더')).to, join(other, '집 안의 폴더'));
+  assert.equal(await b.setExtra('  '), null);
+  assert.deepEqual((await b.status()).extra, { on: false });
+  day = new Date(2026, 0, 6, 9); add('여섯째 날'); await b.tick();
+  assert.deepEqual(files(extra), ['notes.txt', 'pocket-2026-01-04.db', 'pocket-2026-01-05.db']);
+
+  // 다른 디스크가 응답하지 않으면 기다리다 그만두고, 서버는 계속 돈다.
+  const hang = join(other, 'hang.mjs'); writeFileSync(hang, 'setInterval(() => {}, 1000);');
+  const stuck = createBackup({ dbPath, keep: 2, config: { get: () => null, set: () => {} }, now: () => day, log: () => {}, disk: (task) => runDisk(task, 300, hang) });
+  const t0 = Date.now(); await assert.rejects(stuck.setExtra(extra), (e) => e.status === 400);
+  assert.ok(Date.now() - t0 < 5000);
+});
+
+test('대화 백업: 한 벌 더 둘 곳으로 대화와 다른 디스크만 권한다', async (t) => {
+  const mac = parseMounts(['/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)', '/dev/disk3s3 on /Volumes/Recovery (apfs, local, journaled, nobrowse)', 'map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)',
+    '/dev/disk13s1 on /Volumes/Some Installer (apfs, local, nodev, nosuid, read-only, journaled, noowners, quarantine, mounted by someone)', '/dev/disk14s1 on /Volumes/My Disk (exfat, local, nodev, nosuid, noowners)', '/dev/disk17s1 on /Volumes/Win Disk (ntfs, local, nodev, nosuid, read-only, noowners)', ''].join('\n'), 'darwin');
+  assert.deepEqual([...mac].map(([k, v]) => [k, v.readOnly, v.hidden]), [['/', true, false], ['/Volumes/Recovery', false, true], ['/System/Volumes/Data/home', false, true], ['/Volumes/Some Installer', true, false], ['/Volumes/My Disk', false, false], ['/Volumes/Win Disk', true, false]]);
+  const linux = parseMounts('/dev/sda1 / ext4 rw,relatime 0 0\n/dev/sdb1 /media/me/My\\040Disk vfat ro,nosuid 0 0\n', 'linux');
+  assert.deepEqual([...linux].map(([k, v]) => [k, v.readOnly]), [['/', false], ['/media/me/My Disk', true]]);
+  // 대화가 있는 디스크와 같은 디스크, 없는 곳, 폴더가 아닌 것은 권하지 않는다(시험에서는 모두 같은 디스크라 하나도 남지 않는다).
+  const dir = mkdtempSync(join(os.tmpdir(), 'pocket-places-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'a')); writeFileSync(join(dir, 'file'), 'x');
+  const found = [];
+  diskPlaces({ db: dir, home: join(dir, 'a'), name: FOLDER, list: [{ label: 'A', root: join(dir, 'a') }, { label: '없음', root: join(dir, 'none') }, { label: '파일', root: join(dir, 'file') }], mounted: new Map() }, (p) => found.push(p));
+  assert.deepEqual(found, []);
+  // 대화 폴더를 알 수 없을 때는 보이는 대로 권하되, 같은 디스크를 두 번 권하지 않는다. 숨긴 디스크는 빼고, 읽기 전용인 큰 디스크는 쓸 수 없다고 알린다.
+  diskPlaces({ db: join(dir, 'none'), home: join(dir, 'a'), name: FOLDER, list: [{ label: 'A', root: join(dir, 'a') }], mounted: new Map() }, (p) => found.push(p));
+  assert.deepEqual(found.map((p) => [p.kind, p.label, p.path, p.readOnly, p.free > 0]), [['home', '', join(dir, 'a', FOLDER), false, true]]);
+  found.length = 0; diskPlaces({ db: join(dir, 'none'), home: join(dir, 'none'), name: FOLDER, list: [{ label: 'A', root: join(dir, 'a') }], mounted: new Map([[join(dir, 'a'), { hidden: true }]]) }, (p) => found.push(p));
+  assert.deepEqual(found, []);
+  diskPlaces({ db: join(dir, 'none'), home: join(dir, 'none'), name: FOLDER, list: [{ label: 'A', root: join(dir, 'a') }], mounted: new Map([[join(dir, 'a'), { readOnly: true }]]) }, (p) => found.push(p));
+  assert.deepEqual(found.map((p) => [p.label, p.readOnly]), [['A', true]]);
+  // 실제로 찾아보는 프로세스도 돌려 본다(무엇이 나올지는 컴퓨터마다 다르다).
+  const real = (await runDisk({ task: 'places', db: dir, home: os.homedir(), name: FOLDER, user: '' }, 5000)).places;
+  assert.ok(Array.isArray(real) && real.every((p) => p.path.endsWith(FOLDER) && typeof p.free === 'number'));
 });
 
 test('대화 백업: 화면에서 상태를 보고 지금 만들 수 있다. 폴더 위치는 그 컴퓨터에서만 보인다', async (t) => {
@@ -1274,8 +1433,30 @@ test('대화 백업: 화면에서 상태를 보고 지금 만들 수 있다. 폴
   const made = (await api('/backup', 'POST')).body;
   assert.deepEqual([made.made, made.count, /^pocket-\d{4}-\d\d-\d\d\.db$/.test(made.last.name)], [true, 1, true]);
   assert.deepEqual((({ made: m, why }) => ({ m, why }))((await api('/backup', 'POST')).body), { m: false, why: 'same' });
-  const far = (await api('/backup', 'GET', undefined, { 'x-forwarded-for': '100.64.0.9' })).body;
-  assert.deepEqual([far.count, 'dir' in far], [1, false]);
+  const FAR = { 'x-forwarded-for': '100.64.0.9' };
+  const far = (await api('/backup', 'GET', undefined, FAR)).body;
+  assert.deepEqual([far.count, 'dir' in far, 'extraDir' in far, 'local' in far], [1, false, false, false]);
+  // 설정과 폴더는 그 컴퓨터에서 연 화면에서만 바꾼다. 다른 기기는 끄거나 줄이거나 다른 폴더로 돌릴 수 없다.
+  const extra = join(dir, 'other-disk', FOLDER);
+  for (const b of [{ on: false }, { keep: 1 }, { extra }, { extra: '' }]) assert.equal((await api('/backup', 'PUT', b, FAR)).status, 403, JSON.stringify(b));
+  assert.equal((await api('/backup/places', 'GET', undefined, FAR)).status, 403);
+  assert.equal((await api('/backup', 'PUT', { keep: 3 }, { origin: 'https://evil.example.com' })).status, 403);
+  for (const b of [{ on: 'yes' }, { keep: 0 }, { keep: 61 }, { keep: 2.5 }, { extra: 5 }, { keep: 3, extra: null }]) assert.equal((await api('/backup', 'PUT', b)).status, 400, JSON.stringify(b));
+  assert.deepEqual((({ on, keep, extra: x }) => ({ on, keep, x }))((await api('/backup')).body), { on: true, keep: 7, x: { on: false } });
+  assert.ok(Array.isArray((await api('/backup/places')).body.places));
+  const set = (await api('/backup', 'PUT', { extra, keep: 3 })).body;
+  assert.deepEqual([set.local, set.keep, set.extraDir, set.sameDisk, set.extra.on, set.extra.error, set.extra.count], [true, 3, extra, true, true, null, 1]);
+  assert.deepEqual(readdirSync(extra), [made.last.name]);
+  assert.match((await api('/backup', 'PUT', { extra: 'relative/path' })).body.error, /맨 앞부터/);
+  // 다른 기기에는 켜져 있다는 것과 상태만 알리고, 위치는 알리지 않는다.
+  const seen = (await api('/backup', 'GET', undefined, FAR)).body;
+  assert.deepEqual([seen.extra.on, seen.extra.count, seen.keep], [true, 1, 3]);
+  assert.ok(!JSON.stringify(seen).includes(dir));
+  // 다른 기기에서 '지금 백업하기'를 누르면 다른 디스크에도 함께 간다.
+  const r2 = await api('/chat', 'POST', { text: '또 하나의 대화', model: 'plain:1b' }); await done(r2.body.conversation.id);
+  assert.equal((await api('/backup', 'POST', undefined, FAR)).body.made, true);
+  assert.ok(readFileSync(join(dir, 'backups', made.last.name)).equals(readFileSync(join(extra, made.last.name))));
+  assert.equal((await api('/backup', 'PUT', { on: false })).body.on, false);
   assert.equal((await api('/backup', 'POST', undefined, { origin: 'https://evil.example.com' })).status, 403);
   // 메모리 DB로 띄운 서버는 백업이 꺼져 있다.
   const mem = await setup(t);
