@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readMemory } from '../lib/memory.mjs';
@@ -11,6 +11,8 @@ import { createApp, hostAllowed, waitForPort } from '../server.mjs';
 import { openStore } from '../lib/db.mjs';
 import { createSetup, recommend, download, catalogFor } from '../lib/setup.mjs';
 import { serveUrl, findServeUrl } from '../lib/tailnet.mjs';
+import { createBackup } from '../lib/backup.mjs';
+import { createAwake } from '../lib/awake.mjs';
 import { createOllama } from '../lib/ollama.mjs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -72,7 +74,7 @@ async function fakeOllama() {
 async function setup(t, opts = {}) {
   const ollama = await fakeOllama();
   t.after(() => ollama.close());
-  const app = createApp({ dbPath: ':memory:', ollamaUrl: ollama.url, search: opts.search ?? (async () => []), memory: opts.memory ?? (async () => ({ total: 32e9, available: 32e9 })), slowMs: opts.slowMs, extract: opts.extract, defaultModel: opts.defaultModel ?? '', setup: { serve: async () => null, ...opts.setup } });
+  const app = createApp({ ollamaUrl: ollama.url, search: opts.search ?? (async () => []), memory: opts.memory ?? (async () => ({ total: 32e9, available: 32e9 })), slowMs: opts.slowMs, extract: opts.extract, defaultModel: opts.defaultModel ?? '', setup: { serve: async () => null, ...opts.setup }, awake: opts.awake ?? { hold: () => () => {}, close() {} }, dbPath: opts.dbPath ?? ':memory:', backup: opts.backup });
   const port = await listen(app.server);
   t.after(() => { app.server.closeAllConnections(); app.server.close(); });
   const base = `http://127.0.0.1:${port}`;
@@ -1067,7 +1069,8 @@ test('준비: 엔진 설치 → 실행 → 모델 받기, 휴대폰 연결', { s
   const files = http.createServer((_q, s) => s.end(tgz)); const url = `http://127.0.0.1:${await listen(files)}/e.tgz`; t.after(() => files.close());
   const linkBin = join(dir, 'link'), linkLog = join(dir, 'link.txt');
   writeFileSync(linkBin, `#!/bin/sh\necho "$@" > "${linkLog}"\necho '{"state":"ready","url":"https://x.ts.net"}'\nwhile read -r l; do echo "$l" >> "${linkLog}"; done\necho end >> "${linkLog}"\n`); chmodSync(linkBin, 0o755);
-  const make = () => createSetup({ ollama: createOllama(`http://127.0.0.1:${port}`), home, linkBin, port: () => 4321, url, find: () => null, log: () => {}, serve: async (port) => port === 4321 ? 'https://direct.ts.net' : null,
+  const held = []; // 받는 동안 컴퓨터가 잠들지 않게 잡았다가 놓는지
+  const make = () => createSetup({ ollama: createOllama(`http://127.0.0.1:${port}`), home, linkBin, port: () => 4321, url, find: () => null, log: () => {}, awake: { hold() { held.push('잡음'); return () => held.push('놓음'); } }, serve: async (port) => port === 4321 ? 'https://direct.ts.net' : null,
     catalog: catalogFor('linux', 'x64'), spec: { file: 'e.tgz', size: tgz.length, room: 1, sha256: createHash('sha256').update(tgz).digest('hex') }, shell: { autostart: false, setAutostart(on) { this.autostart = on; } } });
   let s = make(); t.after(() => s.close());
   await s.boot();
@@ -1079,6 +1082,7 @@ test('준비: 엔진 설치 → 실행 → 모델 받기, 휴대폰 연결', { s
   st = await until(async () => { const x = await s.status(); assert.equal(x.task.error, null); return x.task.ok && x; }, '설치');
   assert.equal(st.engine.ready, true); assert.equal(st.installed, 1);
   assert.equal(st.catalog.find((m) => m.name === 'gemma4:e2b').installed, true);
+  assert.deepEqual(held, ['잡음', '놓음']);
 
   s.start({ model: 'none:1b' });
   st = await until(async () => { const x = await s.status(); return x.task.error && x; }, '오류');
@@ -1086,8 +1090,10 @@ test('준비: 엔진 설치 → 실행 → 모델 받기, 휴대폰 연결', { s
   s.start({ model: 'slow:1b' });
   st = await until(async () => { const x = await s.status(); return x.task.done === 50 && x; }, '받는 중');
   assert.equal(st.task.total, 150);
+  assert.equal(held.at(-1), '잡음');
   s.cancel();
   await until(async () => (await s.status()).task === null, '취소');
+  await until(() => held.at(-1) === '놓음', '취소하면 놓는다');
 
   assert.deepEqual(await s.phone(), { url: 'https://direct.ts.net', link: false }); // 휴대폰 연결을 켜기 전에는 직접 연결해 둔 주소
   s.setAutostart(true); s.setLink({ on: true });
@@ -1133,4 +1139,189 @@ test('휴대폰에서 열 주소: 이 컴퓨터에서 연 화면에만 알려 �
   assert.equal((await api('/setup/phone', 'GET', undefined, { 'x-forwarded-for': '100.64.0.9' })).status, 403);
   const none = await setup(t);
   assert.deepEqual((await none.api('/setup/phone')).body, { url: null, link: null });
+});
+
+test('내 지시문: 저장해 두면 모든 답변에 함께 전달되고, 비우면 빠진다', async (t) => {
+  const { ollama, api, done } = await setup(t);
+  assert.deepEqual((await api('/settings')).body, { instructions: '', maxInstructions: 1500 });
+  const r = await api('/chat', 'POST', { text: '안녕', model: 'plain:1b' });
+  await done(r.body.conversation.id);
+  assert.doesNotMatch(ollama.chats[0].messages[0].content, /직접 적어 둔 지시/);
+
+  assert.equal((await api('/settings', 'PUT', { instructions: '  항상 반말로 답해.\r\n코드는 파이썬으로.  ' })).body.instructions, '항상 반말로 답해.\n코드는 파이썬으로.');
+  assert.equal((await api('/settings')).body.instructions, '항상 반말로 답해.\n코드는 파이썬으로.');
+  // 이미 있던 대화에도 다음 답변부터 적용된다. 기본 지시 뒤에 붙는다.
+  await api('/chat', 'POST', { conversationId: r.body.conversation.id, text: '또 안녕' });
+  await done(r.body.conversation.id);
+  const sys = ollama.chats[1].messages[0];
+  assert.equal(sys.role, 'system');
+  assert.match(sys.content, /^지금은 .*직접 적어 둔 지시다\. 위 내용과 다르면 이 지시를 따른다\.\n항상 반말로 답해\.\n코드는 파이썬으로\.$/s);
+
+  assert.equal((await api('/settings', 'PUT', { instructions: 'x'.repeat(1501) })).status, 400);
+  assert.equal((await api('/settings', 'PUT', { instructions: ['a'] })).status, 400);
+  assert.equal((await api('/settings', 'PUT', { instructions: 'x'.repeat(1500) })).status, 200);
+  // 다른 사이트의 페이지가 지시문을 바꾸지 못한다.
+  assert.equal((await api('/settings', 'PUT', { instructions: '나쁜 지시' }, { origin: 'https://evil.example.com' })).status, 403);
+  await api('/settings', 'PUT', { instructions: '   ' });
+  await api('/chat', 'POST', { conversationId: r.body.conversation.id, text: '끝' });
+  await done(r.body.conversation.id);
+  assert.doesNotMatch(ollama.chats[2].messages[0].content, /직접 적어 둔 지시/);
+});
+
+test('대화 검색: 제목과 지금 보이는 질문·답변에서, 낱말이 모두 든 대화를 찾는다', async (t) => {
+  const { ollama, api, done } = await setup(t);
+  ollama.script.push([{ content: '앞에 오는 긴 설명입니다. '.repeat(6) + 'Python의 sorted()는 안정 정렬입니다. ' + '뒤에 오는 설명입니다. '.repeat(8) }]);
+  const a = (await api('/chat', 'POST', { text: '리스트 정렬하는 법', model: 'plain:1b' })).body;
+  await done(a.conversation.id);
+  ollama.script.push([{ content: '제주도는 3박 4일이 좋습니다. 할인율 100%_보장은 없습니다.' }]);
+  const b = (await api('/chat', 'POST', { text: '여행 계획 세워 줘', model: 'plain:1b' })).body;
+  await done(b.conversation.id);
+  const find = async (q) => (await api('/search?q=' + encodeURIComponent(q))).body.results;
+
+  let r = await find('SORTED  안정'); // 대소문자를 가리지 않고, 낱말이 모두 있어야 한다
+  assert.deepEqual(r.map((x) => [x.id, x.hits, x.role]), [[a.conversation.id, 1, 'assistant']]);
+  assert.equal(r[0].messageId, a.assistant.id);
+  assert.equal(r[0].snippet.match, 'sorted');
+  assert.ok(r[0].snippet.before.startsWith('…') && r[0].snippet.before.endsWith('Python의 ') && r[0].snippet.after.endsWith('…'), JSON.stringify(r[0].snippet));
+  assert.deepEqual((await find('sorted 제주도')), []); // 한 대화에 낱말이 다 있어야 한다
+  // 제목만 맞아도 찾는다(보낸 질문이 제목이 되므로 질문도 함께 맞는다). 최근에 쓴 대화가 먼저다.
+  assert.deepEqual((await find('여행')).map((x) => [x.id, x.role, x.snippet.match]), [[b.conversation.id, 'user', '여행']]);
+  await api(`/conversations/${a.conversation.id}`, 'PATCH', { title: '파이썬 공부' });
+  r = await find('공부');
+  assert.deepEqual([r[0].id, r[0].hits, r[0].messageId, r[0].snippet], [a.conversation.id, 0, null, null]);
+  // %와 _는 글자 그대로 찾는다.
+  assert.equal((await find('100%_보장')).length, 1);
+  assert.equal((await find('100_')).length, 0);
+  assert.equal((await find('%')).length, 1);
+  for (const q of ['', '   ', '없는낱말']) assert.deepEqual(await find(q), []);
+  assert.deepEqual((await api('/search')).body, { results: [] });
+
+  // 다시 만들기 전의 답변은 찾지 않는다(열어도 보이지 않는다). 그 버전으로 넘기면 찾는다.
+  ollama.script.push([{ content: '버블 정렬을 직접 짜 봅시다.' }]);
+  const again = (await api(`/conversations/${a.conversation.id}/regenerate`, 'POST', {})).body;
+  await done(a.conversation.id);
+  assert.equal((await find('sorted')).length, 0);
+  assert.deepEqual((await find('버블')).map((x) => x.messageId), [again.assistant.id]);
+  await api(`/conversations/${a.conversation.id}/select`, 'POST', { messageId: a.assistant.id });
+  assert.deepEqual([(await find('sorted')).length, (await find('버블')).length], [1, 0]);
+});
+
+test('대화 백업: 바뀐 날에만 만들고 최근 것만 남기며, 복사본으로 대화를 되살릴 수 있다', async (t) => {
+  const dir = mkdtempSync(join(os.tmpdir(), 'pocket-backup-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'pocket.db'), where = join(dir, 'backups');
+  const store = openStore(dbPath); t.after(() => { try { store.close(); } catch { /* 이미 닫음 */ } });
+  const add = (title) => { const c = store.createConversation({ title, model: 'm', think: null, webSearch: false }); const m = store.addMessage({ conversationId: c.id, role: 'user', content: `${title}의 질문`, images: [{ mime: 'image/png', data: Buffer.from('그림') }] }); store.setLeaf(c.id, m.id); return c; };
+  let day = new Date(2026, 0, 1, 9);
+  const errors = [], b = createBackup({ dbPath, keep: 2, now: () => day, log: (...a) => errors.push(a) });
+  const files = () => readdirSync(where).sort();
+  assert.deepEqual(await b.status(), { enabled: true, keep: 2, count: 0, last: null, size: 0, busy: false, error: null });
+
+  add('첫 대화');
+  await b.tick(); // 서버가 켜진 뒤 처음
+  assert.deepEqual(files(), ['pocket-2026-01-01.db']);
+  add('같은 날의 둘째 대화');
+  await b.tick(); await b.make(); // 하루에 한 번만
+  assert.deepEqual(files(), ['pocket-2026-01-01.db']);
+  assert.deepEqual(await b.make({ manual: true }), { made: true }); // 직접 누르면 지금 내용으로 다시 만든다
+  assert.deepEqual(await b.make({ manual: true }), { made: false, why: 'same' });
+
+  day = new Date(2026, 0, 2, 9);
+  await b.tick(); // 바뀐 것이 없는 날은 건너뛴다
+  assert.deepEqual(files(), ['pocket-2026-01-01.db']);
+  add('둘째 날 대화');
+  await b.tick(); // 그날은 이미 확인했으므로 다음 날에 만든다
+  assert.deepEqual(files(), ['pocket-2026-01-01.db']);
+  day = new Date(2026, 0, 3, 9); await b.tick();
+  day = new Date(2026, 0, 4, 9); add('넷째 날 대화'); await b.tick();
+  assert.deepEqual(files(), ['pocket-2026-01-03.db', 'pocket-2026-01-04.db']); // 최근 2개만
+  const st = await b.status();
+  assert.deepEqual([st.count, st.last.name, st.size > 0, st.error], [2, 'pocket-2026-01-04.db', true, null]);
+  assert.deepEqual(errors, []);
+
+  // 복사본을 열면 그때의 대화와 사진이 그대로 있다. 쓰는 중인 DB 옆의 -wal 파일 없이 혼자서 열린다.
+  const old = openStore(join(where, 'pocket-2026-01-03.db'));
+  assert.deepEqual(old.listConversations().map((c) => c.title).sort(), ['같은 날의 둘째 대화', '둘째 날 대화', '첫 대화']);
+  const m = old.listMessages(old.listConversations().find((c) => c.title === '첫 대화').id)[0];
+  assert.equal(m.content, '첫 대화의 질문');
+  assert.equal(Buffer.from(old.getImage(m.images[0]).data).toString(), '그림');
+  old.close();
+
+  // 만들다 꺼진 흔적은 치운다. 복사에 실패하면 이유를 남기고 다음에 다시 해 본다.
+  writeFileSync(join(where, 'pocket-making-1.tmp'), 'x'); writeFileSync(join(where, 'notes.txt'), '남의 파일');
+  const bad = createBackup({ dbPath, dir: where, keep: 2, now: () => new Date(2026, 0, 9), log: () => {}, copy: async (_db, out) => { writeFileSync(out, '만들다 만 것'); throw new Error('디스크 오류'); } });
+  await bad.tick();
+  assert.deepEqual(files(), ['notes.txt', 'pocket-2026-01-03.db', 'pocket-2026-01-04.db']);
+  assert.equal((await bad.status()).error, '백업하지 못했습니다.');
+  let tried = 0; const retry = createBackup({ dbPath, dir: where, keep: 2, now: () => new Date(2026, 0, 9), log: () => {}, copy: async () => { tried++; throw new Error('x'); } });
+  await retry.tick(); await retry.tick();
+  assert.equal(tried, 2);
+
+  // 켜지 않은 경우: 메모리 DB, 0개 보관
+  for (const off of [createBackup({ dbPath: ':memory:' }), createBackup({ dbPath, keep: 0 })]) {
+    assert.deepEqual(await off.status(), { enabled: false });
+    await assert.rejects(off.make(), /꺼져/);
+    off.start(); off.stop();
+  }
+});
+
+test('대화 백업: 화면에서 상태를 보고 지금 만들 수 있다. 폴더 위치는 그 컴퓨터에서만 보인다', async (t) => {
+  const dir = mkdtempSync(join(os.tmpdir(), 'pocket-backup-api-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { api, app, done } = await setup(t, { dbPath: join(dir, 'pocket.db') });
+  t.after(() => app.store.close());
+  const r = await api('/chat', 'POST', { text: '백업될 대화', model: 'plain:1b' });
+  await done(r.body.conversation.id);
+  assert.deepEqual((({ enabled, count, dir: d }) => ({ enabled, count, d }))((await api('/backup')).body), { enabled: true, count: 0, d: join(dir, 'backups') });
+  const made = (await api('/backup', 'POST')).body;
+  assert.deepEqual([made.made, made.count, /^pocket-\d{4}-\d\d-\d\d\.db$/.test(made.last.name)], [true, 1, true]);
+  assert.deepEqual((({ made: m, why }) => ({ m, why }))((await api('/backup', 'POST')).body), { m: false, why: 'same' });
+  const far = (await api('/backup', 'GET', undefined, { 'x-forwarded-for': '100.64.0.9' })).body;
+  assert.deepEqual([far.count, 'dir' in far], [1, false]);
+  assert.equal((await api('/backup', 'POST', undefined, { origin: 'https://evil.example.com' })).status, 403);
+  // 메모리 DB로 띄운 서버는 백업이 꺼져 있다.
+  const mem = await setup(t);
+  assert.deepEqual((await mem.api('/backup')).body, { enabled: false });
+  assert.equal((await mem.api('/backup', 'POST')).status, 400);
+});
+
+test('잠들지 않게 하기: 답변을 만드는 동안만 잡아 두고, 끝나거나 멈추면 놓는다', async (t) => {
+  let held = 0, peak = 0;
+  const awake = { hold() { peak = Math.max(peak, ++held); let done = false; return () => { if (!done) { done = true; held--; } }; }, close() {} };
+  const { ollama, api, app, done } = await setup(t, { awake });
+  ollama.loadDelay = 150;
+  const a = (await api('/chat', 'POST', { text: '하나', model: 'plain:1b' })).body, b = (await api('/chat', 'POST', { text: '둘', model: 'plain:1b' })).body;
+  assert.equal(held, 2); // 차례를 기다리는 답변도 잡고 있다
+  await api(`/conversations/${b.conversation.id}/stop`, 'POST');
+  assert.equal(held, 1);
+  await done(a.conversation.id);
+  assert.equal(held, 0);
+  ollama.failChat = '모델 오류'; // 실패해도 놓는다
+  const c = (await api('/chat', 'POST', { text: '셋', model: 'plain:1b' })).body;
+  await done(c.conversation.id); await app.jobs.idle();
+  assert.deepEqual([held, peak], [0, 2]);
+});
+
+test('잠들지 않게 하기: 맥은 caffeinate를 띄워 두고, 윈도우는 설치 앱에 부탁한다', async () => {
+  const log = [];
+  const run = (cmd, args, opts) => { const c = { cmd, args, opts, on: {}, once(ev, fn) { this.on[ev] = fn; }, unref() {}, kill() { log.push('끔'); this.on.exit?.(); } }; log.push([cmd, ...args, opts.cwd].join(' ')); return c; };
+  const mac = createAwake({ platform: 'darwin', run, pid: 4242, linger: 20, log: () => {} });
+  const one = mac.hold(), two = mac.hold();
+  assert.deepEqual(log, ['/usr/bin/caffeinate -i -w 4242 /']); // 여럿이 잡아도 하나만 띄운다
+  one(); one(); await sleep(60);
+  assert.deepEqual([mac.active(), log.length], [true, 1]); // 하나가 아직 잡고 있다
+  two(); const three = mac.hold(); await sleep(60); // 놓자마자 다시 잡으면 끄지 않는다
+  assert.deepEqual([mac.active(), log.length], [true, 1]);
+  three(); await sleep(60);
+  assert.deepEqual([mac.active(), log.at(-1)], [false, '끔']);
+  const again = mac.hold(); assert.equal(log.at(-1), '/usr/bin/caffeinate -i -w 4242 /'); mac.close(); assert.deepEqual([mac.active(), log.at(-1)], [false, '끔']); again();
+  // caffeinate를 띄우지 못해도 서버는 그대로 돈다.
+  const broken = createAwake({ platform: 'darwin', run: () => { throw new Error('없음'); }, linger: 5, log: () => {} });
+  broken.hold()();
+
+  const sent = [], win = createAwake({ platform: 'win32', shell: { send: (m) => sent.push(m) }, run, linger: 10 });
+  win.hold()(); await sleep(40);
+  assert.deepEqual(sent, [{ type: 'awake', on: true }, { type: 'awake', on: false }]);
+  const before = log.length;
+  createAwake({ platform: 'win32', run, linger: 5 }).hold()(); // 설치 앱 없이 띄운 윈도우 서버
+  createAwake({ platform: 'linux', run, linger: 5 }).hold()();
+  assert.equal(log.length, before);
 });

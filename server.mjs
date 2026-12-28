@@ -11,6 +11,8 @@ import { createJobs } from './lib/jobs.mjs';
 import { webSearch } from './lib/search.mjs';
 import { readMemory, modelFit, neededFor } from './lib/memory.mjs';
 import { createSetup } from './lib/setup.mjs';
+import { createBackup } from './lib/backup.mjs';
+import { createAwake } from './lib/awake.mjs';
 import { extractFiles, estTokens, attachBudget, planFiles, MAX_FILES, MAX_FILE_BYTES } from './lib/files.mjs';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
@@ -28,6 +30,7 @@ const KATEX_FONT = /^\/vendor\/fonts\/(KaTeX_[A-Za-z0-9-]+\.woff2)$/;
 const MAX_BODY = 40 * 1024 * 1024;
 const PREVIEW_CHARS = 20000; // 읽은 내용 보기에서 한 번에 보여 주는 글자 수
 const IMAGE_TYPES = ['image/jpeg', 'image/png'];
+const MAX_INSTRUCTIONS = 1500; // 내 지시문 글자 수. 모든 답변에 함께 들어가므로 길면 그만큼 느려진다.
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
@@ -45,11 +48,13 @@ export function isLocal(req) {
 }
 
 // defaultModel: 처음 여는 기기에서 골라 둘 모델(DEFAULT_MODEL). 없거나 설치되어 있지 않으면 Ollama가 알려 주는 첫 모델을 쓴다.
-export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = readMemory, slowMs, extract = extractFiles, defaultModel = process.env.DEFAULT_MODEL, setup: setupOptions = {} }) {
+// backup: 자동 백업 설정(lib/backup.mjs). awake: 일하는 동안 잠들지 않게 하는 장치(lib/awake.mjs).
+export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = readMemory, slowMs, extract = extractFiles, defaultModel = process.env.DEFAULT_MODEL, setup: setupOptions = {}, backup: backupOptions = {}, awake = createAwake({ shell: setupOptions.shell }) }) {
   const store = openStore(dbPath);
   const ollama = createOllama(ollamaUrl);
-  const jobs = createJobs({ store, ollama, search, memory, slowMs });
-  const setup = createSetup({ ollama, port: () => server.address()?.port, ...setupOptions });
+  const jobs = createJobs({ store, ollama, search, memory, slowMs, awake, instructions: () => store.getSetting('instructions') });
+  const setup = createSetup({ ollama, port: () => server.address()?.port, awake, ...setupOptions });
+  const backup = createBackup({ dbPath, ...backupOptions });
 
   async function body(req) {
     if (!/^application\/json/.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'JSON 형식이 필요합니다.');
@@ -233,6 +238,20 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
       await ollama.unload(model);
       return { ok: true };
     }],
+    // 내 지시문: 모든 대화의 답변에 함께 전달된다. 어느 기기에서 고쳐도 모든 기기에 적용된다.
+    ['GET', /^\/api\/settings$/, async () => ({ instructions: store.getSetting('instructions') ?? '', maxInstructions: MAX_INSTRUCTIONS })],
+    ['PUT', /^\/api\/settings$/, async (req) => {
+      const b = await body(req);
+      if (typeof b.instructions !== 'string') throw new HttpError(400, '잘못된 요청입니다.');
+      const text = b.instructions.replace(/\r\n?/g, '\n').trim();
+      if (text.length > MAX_INSTRUCTIONS) throw new HttpError(400, `지시문은 ${MAX_INSTRUCTIONS}자까지 적을 수 있습니다.`);
+      store.setSetting('instructions', text);
+      return { instructions: text, maxInstructions: MAX_INSTRUCTIONS };
+    }],
+    ['GET', /^\/api\/search$/, async (req) => ({ results: store.search((new URL(req.url, 'http://x').searchParams.get('q') ?? '').slice(0, 200)) })],
+    // 대화 백업. 폴더 위치는 서버가 도는 컴퓨터에서 볼 때만 알려 준다.
+    ['GET', /^\/api\/backup$/, async (req) => backupStatus(req)],
+    ['POST', /^\/api\/backup$/, async (req) => { const r = await backup.make({ manual: true }); return { ...(await backupStatus(req)), ...r }; }],
     // 처음 설치할 때의 준비와 설정(lib/setup.mjs). 서버가 도는 컴퓨터에서만 쓸 수 있다.
     ['GET', /^\/api\/setup$/, async (req) => { onlyLocal(req); return setup.status(); }],
     ['GET', /^\/api\/setup\/phone$/, async (req) => { onlyLocal(req); return setup.phone(); }],
@@ -247,6 +266,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
     }],
   ];
   const onlyLocal = (req) => { if (!isLocal(req)) throw new HttpError(403, '포켓LLM이 설치된 컴퓨터에서만 바꿀 수 있습니다.'); };
+  const backupStatus = async (req) => ({ ...(await backup.status()), ...(backup.enabled && isLocal(req) ? { dir: backup.dir } : {}) });
 
   function stream(req, res, id) {
     need(id);
@@ -314,7 +334,7 @@ export function createApp({ dbPath, ollamaUrl, search = webSearch, memory = read
     res.writeHead(e.status ?? (known ? 502 : 500), { 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ error: known ? e.message : '서버에서 오류가 났습니다. 잠시 뒤에 다시 시도해 주세요.' }));
   }));
-  return { server, store, jobs, setup };
+  return { server, store, jobs, setup, backup, awake };
 }
 
 const portFree = (port) => new Promise((resolve) => {
@@ -354,9 +374,12 @@ if (isMain) {
   if (app) port = await freePort(port); else await waitForPort(port);
   const shell = app ? connectShell() : null;
   // 데이터베이스는 포트를 차지한 뒤에 연다. 기다리는 서버가 실행 중인 서버의 답변을 '중단'으로 표시하면 안 된다.
-  const { server, setup } = createApp({
+  // BACKUP_KEEP: 남겨 둘 백업 개수(기본 7, 0이면 백업하지 않는다). BACKUP_DIR: 백업을 둘 폴더(기본은 DB 옆의 backups).
+  const keep = Number(process.env.BACKUP_KEEP ?? 7);
+  const { server, setup, backup, awake } = createApp({
     dbPath: process.env.DB_PATH ?? join(app ?? join(ROOT, 'data'), 'pocket.db'), ollamaUrl: process.env.OLLAMA_URL,
     setup: app ? { home: app, linkBin: process.env.POCKET_LINK || null, shell } : {},
+    backup: { keep: Number.isInteger(keep) && keep >= 0 ? Math.min(keep, 60) : 7, ...(process.env.BACKUP_DIR ? { dir: process.env.BACKUP_DIR } : {}) },
   });
   server.on('error', (e) => { console.error(`${new Date().toISOString()} 서버 오류: ${e.message}`); process.exit(1); });
   // 이 컴퓨터 안에서만 듣는다. 휴대폰 접속은 tailscale serve가 암호화해서 넘겨준다.
@@ -364,7 +387,9 @@ if (isMain) {
     console.log(`${new Date().toISOString()} 포켓LLM: http://localhost:${port} (pid ${process.pid})`);
     shell?.send({ type: 'ready', url: `http://localhost:${port}` });
     setup.boot().catch((e) => console.error('[setup]', e));
+    backup.start();
   });
+  process.on('exit', () => awake.close());
   if (shell) {
     let going = false;
     const quit = async () => { if (going) return; going = true; await setup.close(); process.exit(0); };
@@ -373,7 +398,7 @@ if (isMain) {
 }
 
 // 설치 앱(맥의 메뉴 막대 앱, 윈도우의 작업 표시줄 앱)과 주고받는 통로.
-// 앱으로 보내는 것: 표준 출력에 "@pocket {JSON}" 한 줄. 앱이 보내는 것: 표준 입력에 "autostart on|off" 한 줄. 표준 입력이 닫히면 앱이 꺼진 것이다.
+// 앱으로 보내는 것: 표준 출력에 "@pocket {JSON}" 한 줄(ready, autostart, 그리고 윈도우에서 잠들지 않게 해 달라는 awake). 앱이 보내는 것: 표준 입력에 "autostart on|off" 한 줄. 표준 입력이 닫히면 앱이 꺼진 것이다.
 function connectShell() {
   const shell = { autostart: null, onClose: () => process.exit(0), send: (m) => process.stdout.write(`@pocket ${JSON.stringify(m)}\n`),
     setAutostart(on) { shell.autostart = on; shell.send({ type: 'autostart', on }); } };

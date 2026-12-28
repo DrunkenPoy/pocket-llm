@@ -111,7 +111,7 @@ class Tray : ApplicationContext
     {
         const string mark = "@pocket ";
         if (!line.StartsWith(mark)) { log.WriteLine(line); return; }
-        // 서버가 보내는 말은 두 가지뿐이라 JSON 라이브러리를 쓰지 않는다.
+        // 서버가 보내는 말은 몇 가지뿐이라 JSON 라이브러리를 쓰지 않는다.
         var url = Regex.Match(line, "\"type\":\"ready\",\"url\":\"(http://localhost:\\d+)\"");
         if (url.Success)
         {
@@ -120,12 +120,19 @@ class Tray : ApplicationContext
         }
         var on = Regex.Match(line, "\"type\":\"autostart\",\"on\":(true|false)");
         if (on.Success) SetAuto(on.Groups[1].Value == "true");
+        var awake = Regex.Match(line, "\"type\":\"awake\",\"on\":(true|false)");
+        if (awake.Success) Awake(awake.Groups[1].Value == "true");
     }
+
+    // 답변을 만들거나 모델을 받는 동안 PC가 잠들지 않게 한다(화면은 꺼져도 된다).
+    // 이 설정은 부른 스레드에 묶이므로 늘 화면 스레드에서 부른다. 앱이 꺼지면 함께 풀린다.
+    [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+    void Awake(bool on) { try { SetThreadExecutionState(on ? 0x80000001u : 0x80000000u); } catch (Exception) { } } // ES_CONTINUOUS | ES_SYSTEM_REQUIRED
 
     void Ended(Process p)
     {
         if (p != server) return;
-        server = null; page = null; open.Enabled = false;
+        server = null; page = null; open.Enabled = false; Awake(false);
         if (quitting) { ExitThread(); return; }
         // 오래 잘 돌다가 꺼졌으면 다시 띄운다. 켜자마자 꺼지기를 되풀이하면 멈추고 알린다.
         fails = (DateTime.UtcNow - startedAt).TotalSeconds > 60 ? 1 : fails + 1;

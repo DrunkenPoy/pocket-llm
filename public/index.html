@@ -67,8 +67,9 @@
 
 <dialog id="drawer" aria-label="대화 목록">
   <div class="drawer-head"><strong>포켓LLM</strong><button class="text" id="drawerNew">새 대화</button></div>
+  <div class="drawer-search"><input type="search" id="convSearch" placeholder="대화 검색" aria-label="대화 검색" autocomplete="off" enterkeyhint="search" maxlength="100"></div>
   <nav id="convList"></nav>
-  <div class="drawer-foot"><button class="text" id="phoneBtn" hidden>휴대폰에서 열기</button><button class="text" id="getModelBtn" hidden>모델 받기</button><button class="text" id="installBtn" hidden>이 기기에 앱으로 설치</button><button class="text" id="helpBtn">Tailscale 연결 도움말</button></div>
+  <div class="drawer-foot"><button class="text" id="settingsBtn" aria-haspopup="dialog">설정</button><button class="text" id="phoneBtn" hidden>휴대폰에서 열기</button><button class="text" id="getModelBtn" hidden>모델 받기</button><button class="text" id="installBtn" hidden>이 기기에 앱으로 설치</button><button class="text" id="helpBtn">Tailscale 연결 도움말</button></div>
 </dialog>
 <dialog id="sheet"><div id="sheetBody"></div></dialog>
 <dialog id="setup" aria-label="포켓LLM 준비">

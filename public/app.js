@@ -271,7 +271,7 @@ function userView(m) {
   const srcs = m.images.map((id) => `/api/images/${id}`);
   const photos = srcs.length ? el('div', { className: 'photos' }, ...srcs.map((_, i) => photoButton(srcs, i, '보낸 사진'))) : null;
   const files = m.files?.length ? el('div', { className: 'files' }, ...m.files.map(fileChip)) : null;
-  if (S.editing?.id === m.id) return el('div', { className: 'user editing' }, photos, files, editor(m));
+  if (S.editing?.id === m.id) return tagged(el('div', { className: 'user editing' }, photos, files, editor(m)), m);
   let body = null, more = null;
   if (m.content) {
     const long = m.content.length > 1200 || m.content.split('\n').length > 16;
@@ -284,8 +284,10 @@ function userView(m) {
   const foot = el('div', { className: 'foot' }, versionNav(m),
     m.content ? iconBtn('copy', '보낸 글 복사', (e) => copy(m.content, e.currentTarget)) : null,
     iconBtn('edit', '고쳐서 다시 보내기', () => startEdit(m)));
-  return el('div', { className: 'user' }, photos, files, body, more, foot);
+  return tagged(el('div', { className: 'user' }, photos, files, body, more, foot), m);
 }
+// 검색에서 찾은 메시지로 바로 갈 수 있게 메시지마다 id를 적어 둔다.
+function tagged(node, m) { node.dataset.id = m.id; return node; }
 function assistantView(m) {
   // 흐른 시간은 매초 바뀌므로 화면 낭독기가 읽지 않게 따로 둔다.
   const label = el('span'), timer = el('span', { className: 'elapsed' }); timer.setAttribute('aria-hidden', 'true');
@@ -295,7 +297,7 @@ function assistantView(m) {
   const think = el('details', { className: 'think' }, el('summary', { textContent: '생각 과정' }), thinkBody);
   const md = el('div', { className: 'md' });
   const tail = el('div');
-  const root = el('div', { className: 'assistant' }, think, md, phase, hint, tail);
+  const root = tagged(el('div', { className: 'assistant' }, think, md, phase, hint, tail), m);
   let last = null;
   const view = {
     root, m,
@@ -381,18 +383,26 @@ function attach(cid) {
     if (i >= 0) S.messages[i] = message;
     if (v) { v.m = message; v.update(); }
     syncControls();
+    notifyDone(message);
     refreshState().catch(() => {}); // 올라간 모델과 여유 메모리가 바뀌었다
   });
-  on('idle', () => { detach(); reload(cid); });
+  on('idle', () => { detach(); settle(cid); });
   es.onerror = () => { // 끊기면 EventSource가 스스로 다시 잇고, snapshot으로 이어받는다.
     if (!mine()) return;
-    if (es.readyState === EventSource.CLOSED) { detach(); syncControls(); reload(cid); }
+    if (es.readyState === EventSource.CLOSED) { detach(); syncControls(); settle(cid); }
     else notice(`연결이 끊겨 다시 잇는 중입니다. 답변은 ${host()}에서 계속 만들어지고 있습니다.`);
   };
   syncControls();
 }
 
 /* ---------- 대화 ---------- */
+// 답변을 기다리던 연결이 끝났을 때(잇기 전에 답변이 끝났거나, 끊겼다가 돌아왔을 때) 대화를 다시 읽는다.
+// 그 사이에 답변이 끝나 있었으면 '끝났다'는 신호를 받지 못한 것이므로 여기서 알린다.
+async function settle(cid) {
+  await reload(cid);
+  const last = S.messages.at(-1);
+  if (S.conv?.id === cid && !S.live && last?.role === 'assistant' && last.status !== 'streaming') notifyDone(last);
+}
 async function reload(cid) {
   const view = S.view;
   try {
@@ -413,12 +423,21 @@ function show(c) {
   if (stick) toBottom();
   syncControls();
 }
-const openConv = attempt(async (id) => {
+// focus: 검색에서 찾은 메시지. 주면 맨 아래 대신 그 메시지가 보이는 자리로 간다.
+const openConv = attempt(async (id, focus) => {
   const view = ++S.view;
   const c = await api(`/conversations/${id}`);
   if (view !== S.view) return;
-  S.editing = null; stick = true; show(c); $('drawer').close();
+  S.editing = null; stick = !focus; show(c); $('drawer').close();
+  if (focus) reveal(focus);
 });
+function reveal(id) {
+  const n = [...$('messages').children].find((x) => x.dataset.id === id);
+  if (!n) { stick = true; return toBottom(); }
+  n.scrollIntoView({ block: 'center' });
+  stick = atBottom(); $('toBottom').hidden = stick;
+  n.classList.add('found'); setTimeout(() => n.classList.remove('found'), 2500);
+}
 function newChat() {
   S.view++; detach();
   S.editing = null; S.conv = null; S.messages = []; S.webSearch = false; // 웹 검색은 새 대화마다 꺼진 상태로 시작
@@ -640,8 +659,10 @@ $('viewClose').onclick = () => viewer.close();
 viewer.addEventListener('close', () => { V.list = []; vimg.removeAttribute('src'); });
 
 /* ---------- 대화 목록 ---------- */
+let listSeq = 0; // 늦게 온 응답이 더 새 목록을 덮지 않게 한다
 async function drawList() {
-  const list = await api('/conversations');
+  const seq = ++listSeq, list = await api('/conversations');
+  if (seq !== listSeq) return;
   const day = 864e5, today = new Date().setHours(0, 0, 0, 0);
   const group = (t) => t >= today ? '오늘' : t >= today - day ? '어제' : t >= today - 7 * day ? '지난 7일' : '이전';
   const nodes = []; let g;
@@ -651,18 +672,33 @@ async function drawList() {
   }
   $('convList').replaceChildren(...(nodes.length ? nodes : [el('p', { className: 'none', textContent: '아직 대화가 없습니다.' })]));
 }
-$('menuBtn').onclick = () => { $('drawer').showModal(); attempt(drawList)(); };
+// 검색: 제목과, 지금 보이는 질문과 답변에서 찾는다. 결과를 누르면 그 글이 있는 자리로 간다.
+async function drawSearch(q) {
+  const seq = ++listSeq, { results } = await api('/search?q=' + encodeURIComponent(q));
+  if (seq !== listSeq) return;
+  const nodes = results.map((r) => {
+    const s = r.snippet, who = r.role === 'user' ? '질문: ' : '';
+    const b = el('button', { type: 'button', onclick: () => openConv(r.id, r.messageId) }, el('b', { textContent: r.title }),
+      s ? el('small', {}, who + s.before, s.match ? el('mark', { textContent: s.match }) : null, s.after) : null);
+    return el('div', { className: 'conv hit' + (r.id === S.conv?.id ? ' on' : '') }, b);
+  });
+  $('convList').replaceChildren(...(nodes.length ? [el('h2', { textContent: `찾은 대화 ${results.length}개` }), ...nodes] : [el('p', { className: 'none', textContent: '찾은 대화가 없습니다.' })]));
+}
+const drawDrawer = () => { const q = $('convSearch').value.trim(); return q ? drawSearch(q) : drawList(); };
+let searchTimer = null;
+$('convSearch').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(attempt(drawDrawer), 200); });
+$('menuBtn').onclick = () => { $('drawer').showModal(); attempt(drawDrawer)(); };
 function manage(c) {
   openSheet(el('h2', { textContent: c.title }),
     option('이름 바꾸기', '', false, () => {
       const inp = el('input', { value: c.title, maxLength: 100, ariaLabel: '대화 이름' });
-      openSheet(el('h2', { textContent: '이름 바꾸기' }), inp, option('저장', '', true, async () => { closeSheet(); await attempt(() => api(`/conversations/${c.id}`, { method: 'PATCH', body: { title: inp.value } }))(); attempt(drawList)(); }));
+      openSheet(el('h2', { textContent: '이름 바꾸기' }), inp, option('저장', '', true, async () => { closeSheet(); await attempt(() => api(`/conversations/${c.id}`, { method: 'PATCH', body: { title: inp.value } }))(); attempt(drawDrawer)(); }));
       inp.focus();
     }),
     dangerOption('대화 삭제', () => openSheet(el('h2', { textContent: '이 대화를 삭제할까요?' }), el('p', { className: 'hint', textContent: '삭제하면 되돌릴 수 없습니다.' }),
       dangerOption('삭제', async () => {
         closeSheet();
-        await attempt(async () => { await api(`/conversations/${c.id}`, { method: 'DELETE' }); if (S.conv?.id === c.id) { newChat(); $('drawer').showModal(); } await drawList(); })();
+        await attempt(async () => { await api(`/conversations/${c.id}`, { method: 'DELETE' }); if (S.conv?.id === c.id) { newChat(); $('drawer').showModal(); } await drawDrawer(); })();
       }), option('취소', '', false, closeSheet))));
 }
 function dangerOption(t, fn) { const o = option(t, '', false, fn); o.classList.add('danger'); return o; }
@@ -780,6 +816,102 @@ function takeLink() {
   return m ? m[1] : null;
 }
 addEventListener('hashchange', () => { const id = takeLink(); if (id) openConv(id); });
+
+/* ---------- 설정: 내 지시문, 답변 알림, 대화 백업 ---------- */
+const oneLine = (t) => { const s = t.replace(/\s+/g, ' ').trim(); return s.length > 60 ? s.slice(0, 60) + '…' : s; };
+const when = (t) => {
+  const d = new Date(t), today = new Date().setHours(0, 0, 0, 0), time = d.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+  return t >= today ? `오늘 ${time}` : t >= today - 864e5 ? `어제 ${time}` : `${d.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })} ${time}`;
+};
+const say = (text, bad) => el('p', { className: 'say' + (bad ? ' bad' : ''), textContent: text });
+const settingsSheet = attempt(async () => {
+  const title = () => el('h2', { textContent: '설정' });
+  openSheet(title(), el('p', { className: 'hint', textContent: '불러오는 중입니다.' }));
+  let st, bk;
+  try { [st, bk] = await Promise.all([api('/settings'), api('/backup')]); } catch (e) { closeSheet(); throw e; }
+  if (!$('sheet').open) return;
+  openSheet(title(),
+    option('내 지시문', st.instructions ? oneLine(st.instructions) : '모든 대화에 적용할 지시를 적어 둡니다', false, () => instructionsSheet(st)),
+    option('답변 알림', notifyNote(), notifyOn(), toggleNotify),
+    option('대화 백업', backupNote(bk), false, () => backupSheet(bk)));
+});
+$('settingsBtn').onclick = () => { $('drawer').close(); settingsSheet(); };
+
+// 내 지시문: 모든 대화의 답변에 함께 전달된다. 서버에 저장하므로 어느 기기에서 고쳐도 같다.
+function instructionsSheet(st) {
+  const ta = el('textarea', { value: st.instructions, maxLength: st.maxInstructions, rows: 6, placeholder: '예: 항상 존댓말로 답해 줘. 코드는 파이썬으로 써 줘.' }); ta.setAttribute('aria-label', '내 지시문');
+  const counter = el('small', { className: 'count' }), err = say('', true); err.hidden = true; err.setAttribute('role', 'alert');
+  const paint = () => { counter.textContent = `${count(ta.value.length)} / ${count(st.maxInstructions)}자`; };
+  const save = el('button', { type: 'button', className: 'btn', textContent: '저장' });
+  save.onclick = async () => {
+    save.disabled = true; err.hidden = true;
+    try { await api('/settings', { method: 'PUT', body: { instructions: ta.value } }); settingsSheet(); }
+    catch (e) { err.textContent = e.message; err.hidden = false; save.disabled = false; }
+  };
+  ta.oninput = paint; paint();
+  openSheet(el('h2', { textContent: '내 지시문' }),
+    el('p', { className: 'hint', textContent: '여기에 적은 내용은 모든 대화에서 AI에게 함께 전달됩니다. 저장한 뒤에 만드는 답변부터 적용되고, 어느 기기에서 열어도 같습니다. 비워서 저장하면 꺼집니다.' }),
+    el('div', { className: 'field' }, ta, el('div', { className: 'row' }, counter, el('button', { type: 'button', className: 'btn ghost', textContent: '취소', onclick: settingsSheet }), save)), err);
+}
+
+// 답변 알림: 답변이 끝났을 때 이 화면을 보고 있지 않으면 기기의 알림으로 알려 준다. 기기마다 따로 켠다.
+// 바깥 서버를 거치는 푸시는 쓰지 않는다. 그래서 앱이 뒤에 열려 있는 동안에만 알릴 수 있다(휴대폰이 앱을 재워 버리면 알리지 못한다).
+const notifyCan = () => 'Notification' in window;
+const notifyOn = () => notifyCan() && store.get('notify') === '1' && Notification.permission === 'granted';
+function notifyNote() {
+  if (!notifyCan()) return DEVICE === 'ios' ? '아이폰은 홈 화면에 추가한 앱에서만 쓸 수 있습니다' : '이 브라우저에서는 쓸 수 없습니다';
+  if (Notification.permission === 'denied') return '브라우저 설정에서 이 사이트의 알림이 막혀 있습니다. 허용한 뒤 다시 눌러 주세요';
+  return notifyOn() ? '켜짐 · 이 기기에서, 앱을 보고 있지 않을 때 알립니다' : '꺼짐 · 답변이 끝나면 이 기기에 알립니다';
+}
+async function showNote(title, body, tag, data = {}) {
+  const opts = { body, tag, icon: '/icon-192.png', data };
+  try { // 안드로이드는 서비스 워커를 거쳐야만 알림을 띄울 수 있다
+    const reg = await Promise.race([navigator.serviceWorker?.ready, new Promise((r) => setTimeout(r, 1500))]);
+    if (reg?.showNotification) return await reg.showNotification(title, opts);
+  } catch { /* 아래 방법으로 */ }
+  try { const n = new Notification(title, opts); n.onclick = () => { window.focus(); n.close(); if (data.conv && S.conv?.id !== data.conv) openConv(data.conv); }; } catch { /* 알림을 띄울 수 없는 브라우저 */ }
+}
+const toggleNotify = attempt(async () => {
+  if (notifyOn()) store.set('notify', null);
+  else if (notifyCan()) {
+    // 허락을 묻는 방식이 브라우저마다 달라서(옛 Safari는 결과를 돌려주지 않는다) 묻고 난 뒤의 상태를 본다.
+    if (Notification.permission !== 'granted') { try { await Notification.requestPermission(); } catch { /* 물을 수 없는 브라우저 */ } }
+    if (Notification.permission === 'granted') { store.set('notify', '1'); showNote('포켓LLM 알림을 켰습니다', '답변이 끝나면 이렇게 알려 드립니다.', 'hello'); }
+  }
+  await settingsSheet();
+});
+function notifyDone(m) {
+  if (!notifyOn() || m.status === 'stopped' || (document.visibilityState === 'visible' && document.hasFocus())) return;
+  showNote(m.status === 'error' ? '답변을 만들지 못했습니다' : '답변이 끝났습니다', S.conv?.title ?? '', `answer-${m.conversationId}`, { conv: m.conversationId });
+}
+// 알림을 눌렀을 때 서비스 워커(sw.js)가 어느 대화인지 알려 준다.
+navigator.serviceWorker?.addEventListener('message', (e) => { const id = e.data?.open; if (typeof id === 'string' && /^[\w-]{1,80}$/.test(id) && S.conv?.id !== id) openConv(id); });
+
+// 대화 백업: 서버가 하루에 한 번 만든다(lib/backup.mjs). 여기서는 상태를 보여 주고, 원하면 지금 만든다.
+function backupNote(b) {
+  if (!b.enabled) return '꺼져 있습니다';
+  if (b.error) return b.error;
+  return b.last ? `마지막 백업 ${when(b.last.at)} · ${b.count}개 보관 중` : '아직 없습니다. 켜 둔 지 1분쯤 지나면 처음 만듭니다';
+}
+function backupSheet(b, note, bad) {
+  const title = el('h2', { textContent: '대화 백업' });
+  if (!b.enabled) return openSheet(title, el('p', { className: 'hint', textContent: '백업이 꺼져 있습니다. 서버를 켤 때 BACKUP_KEEP을 0으로 주면 꺼집니다.' }), option('뒤로', '', false, settingsSheet));
+  const fact = (name, ...value) => el('li', {}, el('b', { textContent: name }), ...value);
+  const now = option('지금 백업하기', '', false, async () => {
+    const btn = now.querySelector('button'); btn.disabled = true; btn.querySelector('b').textContent = '백업하는 중입니다';
+    try { const r = await api('/backup', { method: 'POST' }); if ($('sheet').open) backupSheet(r, r.made ? '방금 백업했습니다.' : '마지막 백업 뒤로 바뀐 것이 없어 새로 만들지 않았습니다.'); }
+    catch (e) { if ($('sheet').open) backupSheet(b, e.message, true); }
+  });
+  openSheet(title,
+    el('p', { className: 'hint', textContent: `하루에 한 번, 대화가 바뀐 날에만 대화 전체(사진 포함)의 복사본을 만들고 최근 ${b.keep}개를 남깁니다. 복사본은 ${host()}에 저장됩니다.` }),
+    el('ul', { className: 'facts' },
+      fact('마지막 백업', b.last ? `${when(b.last.at)} (${size(b.last.size)})` : '아직 없음'),
+      fact('보관 중', `${b.count}개${b.count ? `, 모두 ${size(b.size)}` : ''}`),
+      b.dir ? fact('폴더', el('code', { textContent: b.dir })) : null),
+    note || b.error ? say(note || b.error, bad || (!note && !!b.error)) : null,
+    now, option('뒤로', '', false, settingsSheet),
+    el('p', { className: 'hint', textContent: "백업으로 되돌리는 방법은 README의 '대화 백업'에 있습니다." }));
+}
 
 /* ---------- 화면 높이(키보드)와 시작 ---------- */
 const vv = window.visualViewport;

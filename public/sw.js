@@ -3,6 +3,17 @@ const CACHE = 'pocket-v1';
 const SHELL = ['/', '/style.css', '/app.js', '/math.js', '/setup.js', '/vendor/marked.js', '/vendor/purify.js', '/vendor/highlight.js', '/vendor/katex.js', '/vendor/katex.css', '/vendor/qrcode.js', '/icon-192.png', '/manifest.webmanifest'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
+// 답변 알림을 누르면 열려 있는 포켓LLM으로 돌아가 그 대화를 연다. 열린 창이 없으면 새로 연다.
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const id = e.notification.data?.conv, conv = typeof id === 'string' && /^[\w-]{1,80}$/.test(id) ? id : null;
+  e.waitUntil((async () => {
+    const open = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).find((c) => 'focus' in c);
+    if (!open) return self.clients.openWindow(conv ? `/#c=${conv}` : '/');
+    await open.focus().catch(() => {});
+    if (conv) open.postMessage({ open: conv });
+  })());
+});
 let deadUntil = 0; // 방금 응답이 없었다면, 잠시 동안은 기다리지 않고 저장해 둔 화면을 바로 준다
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);

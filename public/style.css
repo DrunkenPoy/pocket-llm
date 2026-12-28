@@ -171,6 +171,19 @@ dialog::backdrop { background: #0007; }
 .conv .icon { color: var(--muted); }
 .conv .live { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 .none { color: var(--muted); padding: 12px; }
+.drawer-search { padding: 0 12px 6px; }
+#convSearch { width: 100%; height: 42px; padding: 0 14px; border-radius: 21px; border: 1px solid var(--line); background: var(--raised); color: inherit; font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none; }
+#convSearch:focus-visible { outline: none; border-color: var(--accent); }
+#convSearch::placeholder { color: var(--muted); opacity: 1; }
+/* 검색 결과: 제목 아래에 찾은 글 둘레를 두 줄까지 보여 준다 */
+.conv.hit > button:first-child { white-space: normal; padding: 9px 12px; }
+.conv.hit b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv.hit small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.conv.hit mark { background: var(--accent-soft); color: var(--ink); border-radius: 3px; padding: 0 1px; font-weight: 600; }
+/* 검색에서 넘어온 메시지를 잠깐 표시한다 */
+.found { animation: found 2.4s ease-out; border-radius: 14px; }
+@keyframes found { 0%, 45% { background: var(--accent-soft); box-shadow: 0 0 0 8px var(--accent-soft); } 100% { background: transparent; box-shadow: 0 0 0 8px transparent; } }
+@media (prefers-reduced-motion: reduce) { .found { animation-duration: .01s; } }
 
 /* 사진 크게 보기 */
 #viewer { width: 100%; height: 100%; margin: 0; background: #000; color: #fff; overflow: hidden; }
@@ -203,6 +216,18 @@ dialog::backdrop { background: #0007; }
 .opt.on { background: var(--accent-soft); }
 .opt b { font-weight: 600; display: block; line-height: 1.4; } .opt small { color: var(--muted); font-size: 13px; display: block; line-height: 1.5; }
 .opt.danger { color: var(--bad); }
+/* 설정 */
+#sheet .field { margin: 4px 12px 0; }
+#sheet .field textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 11px 14px; max-height: 40vh; overflow-y: auto; }
+#sheet .field textarea:focus-visible { outline: none; border-color: var(--accent); }
+#sheet .field .row { align-items: center; justify-content: flex-end; margin-top: 8px; }
+#sheet .field .count { flex: 1; color: var(--muted); font-size: 13px; }
+#sheet .field .btn { min-height: 40px; }
+#sheet .say { margin: 0 12px 10px; font-size: 14px; line-height: 1.55; }
+#sheet .say.bad { color: var(--bad); }
+#sheet .facts { margin: 0 12px 10px; padding: 10px 14px; background: var(--code); border-radius: 12px; font-size: 14px; line-height: 1.7; list-style: none; }
+#sheet .facts b { font-weight: 600; margin-right: 6px; }
+#sheet .facts code { font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 #sheet input { width: calc(100% - 24px); margin: 8px 12px; padding: 11px 14px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
 
 /* 처음 준비와 휴대폰 연결 */
