@@ -806,7 +806,7 @@ const phoneSheet = attempt(async () => {
   // 설치 앱인데 휴대폰 연결을 아직 끝내지 않았다면 그 화면으로 보낸다.
   if (!base && info.link != null) { closeSheet(); return setupUI.phone(); }
   if (!base) return openSheet(title(), el('p', { className: 'hint', textContent: `아직 휴대폰과 연결되어 있지 않습니다. 이 ${host()}에서 Tailscale을 연결한 뒤 다시 눌러 주세요.` }),
-    steps(['연결하기:', `Tailscale을 설치해 로그인하고, 터미널에서 tailscale serve --bg ${info.serve ?? (location.port || 80)} 을 실행합니다.`], ['자세한 방법:', "README의 '휴대폰과 다른 PC에서 쓰기'에 있습니다."]));
+    steps(['연결하기:', `Tailscale을 설치해 로그인하고, 터미널에서 tailscale serve --bg ${info.serve ?? (location.port || 80)} 을 실행합니다.`], ['자세한 방법:', "README.ko.md의 '휴대폰과 다른 PC에서 쓰기'에 있습니다."]));
   const conv = S.conv?.id && S.messages.length ? S.conv.id : null;
   openSheet(title(), el('p', { className: 'hint', textContent: `휴대폰 카메라로 QR 코드를 찍으면 ${conv ? '지금 보는 대화가' : '포켓LLM이'} 휴대폰에서 열립니다. 휴대폰의 Tailscale이 켜져 있어야 합니다.` }),
     el('div', { className: 'qr-box' }, qrCanvas(`${base}/${conv ? '#c=' + conv : ''}`)), el('div', { className: 'addr', textContent: base }),
@@ -936,7 +936,7 @@ function backupSheet(b, note, bad) {
     b.local ? option('보관 개수', `최근 ${b.keep}개`, false, () => keepSheet(b)) : null,
     b.local ? option('다른 디스크에도 저장', extraNote(b.extra), b.extra.on && !b.extra.error, () => extraSheet(b)) : null,
     now, option('뒤로', '', false, settingsSheet),
-    el('p', { className: 'hint', textContent: "백업으로 되돌리는 방법은 README의 '대화 백업'에 있습니다." + (b.local ? '' : ` 백업 설정은 ${host()}에서 연 포켓LLM 화면에서 바꿀 수 있습니다.`) }));
+    el('p', { className: 'hint', textContent: "백업으로 되돌리는 방법은 README.ko.md의 '대화 백업'에 있습니다." + (b.local ? '' : ` 백업 설정은 ${host()}에서 연 포켓LLM 화면에서 바꿀 수 있습니다.`) }));
 }
 function keepSheet(b) {
   const pick = (n) => async () => { try { const r = await api('/backup', { method: 'PUT', body: { keep: n } }); if ($('sheet').open) backupSheet(r); } catch (e) { if ($('sheet').open) backupSheet(b, e.message, true); } };

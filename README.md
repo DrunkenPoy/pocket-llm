@@ -1,363 +1,367 @@
-# 포켓LLM
+# Pocket LLM
 
-내 컴퓨터(맥 또는 윈도우 PC)에서 도는 로컬 LLM(Ollama)을 휴대폰과 다른 PC에서 채팅 앱처럼 쓰는 웹앱입니다. 각자 자기 컴퓨터에 설치해서 자기 기기끼리만 씁니다.
+**English** | [한국어](README.ko.md)
 
-- 대화는 설치한 컴퓨터 안에서만 처리하고 저장합니다. 밖으로 나가는 것은 웹 검색을 켰을 때의 검색어와, 검색 결과로 나온 페이지를 읽는 요청뿐입니다.
-- 휴대폰에서는 [Tailscale](https://tailscale.com)로 내 기기끼리만 연결합니다. 인터넷에 공개되지 않습니다.
+Pocket LLM (포켓LLM) is a web app that lets you use the local LLMs running on your own computer (a Mac or a Windows PC, through Ollama) from your phone and other PCs, like a chat app. You install it on your own computer and use it only between your own devices.
 
-## 설치
+- Conversations are processed and stored only on the computer where Pocket LLM is installed. The only data that leaves that computer is your search queries when web search is on, and the requests that fetch the pages found by a search.
+- Phones connect through [Tailscale](https://tailscale.com), only between your own devices. Nothing is exposed to the internet.
 
-[릴리스 화면](https://github.com/DrunkenPoy/pocket-llm/releases)에서 내 컴퓨터에 맞는 파일을 받아 엽니다.
+The app's interface is in Korean only for now. This README gives each on-screen label in Korean, followed by its meaning in English.
 
-| 컴퓨터 | 파일 | 설치 |
+## Install
+
+Download the file for your computer from the [releases page](https://github.com/DrunkenPoy/pocket-llm/releases) and open it.
+
+| Computer | File | How to install |
 | --- | --- | --- |
-| 맥 (Apple Silicon) | `PocketLLM-mac.dmg` | 열어서 포켓LLM을 Applications 폴더로 끌어다 놓고, 그 폴더에서 엽니다 |
-| 윈도우 (64비트) | `PocketLLM-Setup.exe` | 열면 설치하고 바로 켜집니다 |
+| Mac (Apple Silicon) | `PocketLLM-mac.dmg` | Open it, drag 포켓LLM into the Applications folder, and open it from there |
+| Windows (64-bit) | `PocketLLM-Setup.exe` | Open it. It installs and starts right away |
 
-브라우저에 준비 화면이 뜨면 **시작하기**를 누르세요. 컴퓨터 메모리에 맞는 AI 모델을 골라 받고, 다 받으면 바로 대화할 수 있습니다. 휴대폰은 그 다음에 나오는 **휴대폰 연결하기**에서 QR 코드를 찍어 연결합니다.
+When the setup screen opens in your browser, press **시작하기** (Start). Choose an AI model that fits your computer's memory and download it. Once the download finishes, you can start chatting. To use it from a phone, continue with **휴대폰 연결하기** (Connect a phone) and scan the QR code.
 
-켜져 있는 동안 맥은 화면 위 메뉴 막대, 윈도우는 작업 표시줄 오른쪽에 아이콘이 있습니다. 거기서 화면 열기, 자동으로 켜기, 끄기를 합니다.
+While it is running, there is an icon in the menu bar at the top of the screen on a Mac, and in the notification area (system tray) at the right end of the taskbar on Windows. Its menu has 포켓LLM 열기 (Open Pocket LLM), 맥을 켜면 자동으로 켜기 (Start automatically when the Mac starts; on Windows it reads 윈도우를 켜면 자동으로 켜기), 기록 폴더 열기 (Open log folder), and 포켓LLM 끄기 (Quit Pocket LLM).
 
-한 번 설치해서 켜면, 그 뒤로는 컴퓨터를 켜고 로그인할 때 포켓LLM도 함께 켜집니다. 이때는 브라우저 화면을 띄우지 않고 아이콘만 나타납니다. 켜지는 때는 컴퓨터 전원을 켠 직후가 아니라 로그인한 뒤입니다. 원하지 않으면 아이콘 메뉴나 준비 화면에서 자동으로 켜기를 끄세요. 한 번 끄면 직접 다시 켜기 전에는 꺼진 채로 있습니다.
+Once you have installed and started it, Pocket LLM starts by itself from then on, each time you turn the computer on and log in. When it starts this way it does not open a browser window; only the icon appears. It starts after you log in, not right after the computer powers on. If you don't want it to start automatically, turn that setting off from the icon menu or on the setup screen. Once you turn it off, it stays off until you turn it back on yourself.
 
-### 필요한 환경
+### Requirements
 
-미리 설치할 프로그램은 없습니다. Node.js, AI 엔진(Ollama), Tailscale 연결 프로그램은 설치 파일에 들어 있거나 처음 켤 때 자동으로 받습니다.
+Nothing needs to be installed beforehand. Node.js, the AI engine (Ollama), and the Tailscale connector are either included in the installer or downloaded automatically on first start.
 
-AI가 돌아가는 컴퓨터:
+The computer that runs the AI:
 
-| | 맥 | 윈도우 |
+| | Mac | Windows |
 | --- | --- | --- |
-| 운영체제 | macOS 14(Sonoma) 이상 | Windows 10 22H2 이상 또는 Windows 11 |
-| 프로세서 | Apple Silicon(M1 이후). 인텔 맥용 설치 파일은 없습니다 | 64비트 인텔·AMD(x64). ARM 윈도우는 확인하지 못했습니다 |
-| 메모리 | 8GB 이상, 16GB 이상 권장 | 8GB 이상, 16GB 이상 권장 |
-| 그래픽카드 | 따로 필요 없습니다 | 없어도 되지만 답이 느립니다. NVIDIA는 드라이버 551.61 이상이면 자동으로 씁니다 |
-| 빈 저장 공간 | 받을 모델 크기 + 3GB | 받을 모델 크기 + 5GB |
-| 인터넷 | 처음 받을 때와 웹 검색, 휴대폰 연결에 필요합니다 | 같습니다 |
-| 브라우저 | Safari, Chrome, Edge, Firefox의 최근 버전 | Edge, Chrome, Firefox의 최근 버전 |
+| Operating system | macOS 14 (Sonoma) or later | Windows 10 22H2 or later, or Windows 11 |
+| Processor | Apple Silicon (M1 or later). There is no installer for Intel Macs | 64-bit Intel or AMD (x64). Windows on ARM has not been tested |
+| Memory | 8 GB or more; 16 GB or more recommended | 8 GB or more; 16 GB or more recommended |
+| Graphics card | Not needed | Optional, but answers are slow without one. NVIDIA cards are used automatically with driver 551.61 or later |
+| Free disk space | Size of the model you download + 3 GB | Size of the model you download + 5 GB |
+| Internet | Needed for the first download, web search, and connecting a phone | Same |
+| Browser | A recent version of Safari, Chrome, Edge, or Firefox | A recent version of Edge, Chrome, or Firefox |
 
-받는 AI 모델(Google의 Gemma 4)과 권하는 메모리:
+AI models offered for download (Google's Gemma 4) and the memory recommended for each:
 
-| 모델 | 받는 크기 | 권하는 컴퓨터 메모리 |
+| Model | Download size | Recommended computer memory |
 | --- | --- | --- |
-| Gemma 4 E2B | 4.6GB | 8GB |
-| Gemma 4 E4B | 6.6GB | 16GB |
-| Gemma 4 12B | 맥 7.7GB, 윈도우 8.0GB | 24GB 이상 |
-| Gemma 4 26B | 맥 16.1GB, 윈도우 18.7GB | 48GB 이상 |
+| Gemma 4 E2B | 4.6 GB | 8 GB |
+| Gemma 4 E4B | 6.6 GB | 16 GB |
+| Gemma 4 12B | 7.7 GB on a Mac, 8.0 GB on Windows | 24 GB or more |
+| Gemma 4 26B | 16.1 GB on a Mac, 18.7 GB on Windows | 48 GB or more |
 
-윈도우는 여기에 AI 엔진 1.8GB를 한 번 더 받습니다(맥은 0.2GB).
+On Windows, the AI engine is an additional one-time download of 1.8 GB (0.2 GB on a Mac).
 
-휴대폰에서 쓰려면 더 필요한 것:
+To use it from a phone, you also need:
 
-- [Tailscale](https://tailscale.com) 계정. 개인용은 무료이고 구글, 애플, 마이크로소프트 계정으로 바로 만듭니다.
-- 휴대폰에 Tailscale 앱(안드로이드, 아이폰). 컴퓨터에는 Tailscale을 따로 설치하지 않아도 됩니다.
-- 휴대폰의 브라우저(안드로이드는 Chrome, 아이폰은 Safari). 홈 화면에 추가하면 앱처럼 씁니다.
-- 컴퓨터가 켜져 있고 잠들지 않아야 합니다.
+- A [Tailscale](https://tailscale.com) account. Personal use is free, and you can sign up with a Google, Apple, or Microsoft account.
+- The Tailscale app on the phone (Android or iPhone). You don't need to install Tailscale separately on the computer.
+- The phone's browser (Chrome on Android, Safari on iPhone). Add Pocket LLM to the home screen to use it like an app.
+- The computer must be on and awake.
 
-이미 설치된 프로그램이 있을 때:
+If you already have some of these programs installed:
 
-- **Ollama**가 있으면 그것과 받아 둔 모델을 그대로 씁니다. 위 모델을 모두 받으려면 0.34.1 이상이어야 합니다.
-- 윈도우에서 **AMD 그래픽카드**의 ROCm 가속을 쓰려면 [Ollama 공식 설치 프로그램](https://ollama.com/download)으로 Ollama를 먼저 설치하세요. 포켓LLM이 받는 엔진에는 NVIDIA용과 Vulkan용만 들어 있습니다.
-- 컴퓨터에 **Tailscale 앱**이 이미 있어도 됩니다. 포켓LLM은 `pocket-llm`이라는 기기로 따로 등록됩니다.
+- If **Ollama** is installed, Pocket LLM uses it, along with the models you have already downloaded. Version 0.34.1 or later is needed to download all of the models above.
+- To use ROCm acceleration with an **AMD graphics card** on Windows, install Ollama first with the [official Ollama installer](https://ollama.com/download). The engine that Pocket LLM downloads includes only the NVIDIA and Vulkan backends.
+- It is fine if the **Tailscale app** is already on the computer. Pocket LLM registers separately, as a device named `pocket-llm`.
 
-### 처음 열 때 경고가 나오면
+### If you see a warning the first time you open it
 
-유료 개발자 인증을 받지 않은 앱이라 처음 한 번 확인을 받습니다.
+The app is not signed with a paid developer certificate, so you have to confirm once, the first time.
 
-- **맥**: 안내 창에서 '완료'를 누르고, 시스템 설정 → 개인정보 보호 및 보안 맨 아래에서 포켓LLM 옆의 '그래도 열기'를 누릅니다.
-- **윈도우**: "Windows의 PC 보호" 창에서 '추가 정보'를 누르고 '실행'을 누릅니다.
+- **Mac**: close the warning dialog (the button is "Done" on macOS 15 and later), then open System Settings → Privacy & Security and, at the bottom, click "Open Anyway" next to 포켓LLM.
+- **Windows**: in the "Windows protected your PC" window, click "More info", then "Run anyway".
 
-### 저장하는 곳과 제거
+### Where data is stored, and uninstalling
 
-| | 맥 | 윈도우 |
+| | Mac | Windows |
 | --- | --- | --- |
-| 대화와 AI 엔진 | `~/Library/Application Support/PocketLLM/app` | `%LOCALAPPDATA%\PocketLLM\app` |
-| 대화 백업 | 위 폴더 안의 `backups` | 위 폴더 안의 `backups` |
-| AI 모델(Ollama와 함께 씀) | `~/.ollama` | `%USERPROFILE%\.ollama` |
-| 제거 | 앱을 끄고 휴지통으로 옮긴 뒤, 필요 없으면 위 폴더도 지웁니다 | 설정 → 앱에서 제거합니다. 대화를 지울지 묻습니다 |
+| Conversations and the AI engine | `~/Library/Application Support/PocketLLM/app` | `%LOCALAPPDATA%\PocketLLM\app` |
+| Conversation backups | `backups` inside the folder above | `backups` inside the folder above |
+| AI models (shared with Ollama) | `~/.ollama` | `%USERPROFILE%\.ollama` |
+| Uninstall | Quit the app and move it to the Trash. If you no longer need your conversations, also delete the folder in the first row | Uninstall it from Settings → Apps. It asks whether to delete your conversations |
 
-## 기능
+## Features
 
-- 답변이 실시간으로 흐르는 대화, 답변 중지와 다시 만들기
-- 보낸 글과 답변 복사, 보낸 질문을 고쳐서 다시 보내기
-- 고치기 전의 질문과 다시 만들기 전의 답변을 지우지 않고 남겨 두고, 화살표(‹ 1/2 ›)로 오가기
-- 답변 속 코드에 색 입히기(언어가 적힌 코드), 수식 표시(`$…$`, `$$…$$`, `\(…\)`, `\[…\]`로 쓴 LaTeX)
-- 대화 목록 저장, 이름 바꾸기, 삭제
-- 대화 검색: 왼쪽 메뉴의 검색창에서 제목과 질문·답변을 찾고, 결과를 누르면 그 글이 있는 자리로 갑니다
-- 내 지시문: "항상 존댓말로", "코드는 파이썬으로"처럼 모든 대화에 적용할 지시를 한 번 적어 둡니다(메뉴 → 설정)
-- 답변 알림: 답변이 끝났을 때 화면을 보고 있지 않으면 그 기기에 알림을 띄웁니다(기기마다 메뉴 → 설정에서 켭니다)
-- 대화 자동 백업: 하루에 한 번 대화 전체의 복사본을 만들어 최근 7개를 남깁니다. 설정에서 다른 디스크에도 똑같이 저장하게 할 수 있습니다
-- 답변을 만들거나 모델을 받는 동안에는 컴퓨터가 저절로 잠들지 않게 합니다
-- 모델 바꾸기와 메모리에서 내리기. 맥에서는 모델마다 필요한 메모리와 지금 들어가는지를 보여 줍니다.
-- 생각 과정 보기와 생각 강도 조절(모델이 지원할 때)
-- 사진 첨부(사진을 볼 수 있는 모델). 사진을 누르면 화면 가득 크게 보고, 두 손가락이나 두 번 누르기, 마우스 휠로 확대합니다.
-- 파일 첨부: PDF, 워드(docx), 파워포인트(pptx), 엑셀(xlsx), 한글(hwp, hwpx), 텍스트와 코드 파일
-- 웹 검색(선택 기능, 새 대화마다 꺼진 상태로 시작)
-- 휴대폰 홈 화면이나 PC에 앱으로 설치
-- 컴퓨터 화면의 QR 코드를 휴대폰으로 찍어, 보던 대화를 휴대폰에서 이어 보기
-- 서버에 연결되지 않을 때 Tailscale 켜는 방법 안내와 자동 재연결
+- Chat with answers streamed as they are generated; stop an answer or regenerate it
+- Copy your messages and the answers; edit a question you sent and send it again
+- Earlier versions of edited questions and regenerated answers are kept, not deleted; move between versions with the arrows (‹ 1/2 ›)
+- Syntax highlighting for code in answers (for code blocks that name their language) and rendered math (LaTeX written as `$…$`, `$$…$$`, `\(…\)`, or `\[…\]`)
+- A saved list of conversations, with rename and delete
+- Conversation search: search titles, questions, and answers from the search box in the left menu (the menu opened with the button at the top left); selecting a result takes you to that message
+- 내 지시문 (Custom instructions): write down once what should apply to every conversation, such as "always answer politely" or "write code in Python" (left menu → 설정 (Settings))
+- 답변 알림 (Answer notifications): if you are not looking at the screen when an answer finishes, a notification appears on that device (turn it on for each device under left menu → 설정 (Settings))
+- Automatic conversation backups: once a day it makes a copy of all your conversations and keeps the latest 7. In the settings you can have the same copies saved to another disk as well
+- Keeps the computer from going to sleep on its own while an answer is being generated or a model is being downloaded
+- Switch models and unload a model from memory. On a Mac, it shows how much memory each model needs and whether it fits right now.
+- View the model's thinking and adjust how hard it thinks (when the model supports it)
+- Attach photos (with models that can see images). Tap a photo to view it full screen; zoom with two fingers, a double tap, or the mouse wheel.
+- Attach files: PDF, Word (docx), PowerPoint (pptx), Excel (xlsx), Hancom Hangul (hwp, hwpx), and text and code files
+- Web search (optional; it starts turned off in every new conversation)
+- Install it as an app on a phone's home screen or on a PC
+- Scan the QR code shown on the computer with your phone to continue the conversation you were viewing
+- When the server can't be reached, it shows how to turn Tailscale on and reconnects automatically
 
-## 소스로 실행하기
+## Running from source
 
-설치 파일을 쓰지 않고 직접 돌리거나 고쳐 쓰려는 사람을 위한 안내입니다. Node 서버 하나(`server.mjs`)가 화면과 API를 함께 제공하고, 빌드 단계는 없습니다. 서버는 그 컴퓨터 안(127.0.0.1)에서만 듣습니다.
+This section is for people who want to run it themselves without the installer, or to modify it. A single Node server (`server.mjs`) serves both the UI and the API, and there is no build step. The server listens only on the computer itself (127.0.0.1).
 
-필요한 것:
+You need:
 
-- 맥(macOS) 또는 윈도우 PC. 서버와 모델이 이 컴퓨터에서 돕니다.
-- [Node.js](https://nodejs.org) 22.13 이상
-- [Ollama](https://ollama.com)와 대화용 모델 하나 이상. Ollama는 최신 버전을 권합니다(옛 버전에서는 사진, 웹 검색, 생각 조절이 꺼집니다).
-- 휴대폰이나 다른 PC에서 쓰려면 [Tailscale](https://tailscale.com) 계정(개인용은 무료)
+- A Mac (macOS) or a Windows PC. The server and the models run on this computer.
+- [Node.js](https://nodejs.org) 22.13 or later
+- [Ollama](https://ollama.com) and at least one chat model. A recent version of Ollama is recommended (with old versions, photos, web search, and thinking control are turned off).
+- To use it from a phone or another PC, a [Tailscale](https://tailscale.com) account (free for personal use)
 
-확인한 환경과 아직 확인하지 못한 환경은 아래 "확인한 환경"에 있습니다.
+The environments that have and have not been tested are listed under "Tested environments" below.
 
-### 시작하기
+### Getting started
 
-맥은 터미널, 윈도우는 PowerShell에서 같은 명령을 씁니다.
+The commands are the same in Terminal on a Mac and in PowerShell on Windows.
 
 ```sh
-# 1. 모델이 없다면 하나 받습니다(이름은 ollama.com/library 에서 고릅니다)
-ollama pull 모델이름
+# 1. If you have no model yet, pull one (pick a name from ollama.com/library)
+ollama pull MODEL_NAME
 
-# 2. 이 저장소를 내려받은 폴더에서
+# 2. In the folder where you downloaded this repository
 npm install
 npm start          # http://localhost:8787
 ```
 
-브라우저에서 `http://localhost:8787`을 열면 됩니다. 설치한 모델은 화면 위쪽의 모델 이름을 눌러 고릅니다.
+Open `http://localhost:8787` in a browser. To choose among your installed models, click the model name at the top of the screen.
 
-환경 변수로 바꿀 수 있는 것:
+What you can change with environment variables:
 
-| 변수 | 기본값 | 뜻 |
+| Variable | Default | Meaning |
 | --- | --- | --- |
-| `PORT` | `8787` | 서버 포트. 이 컴퓨터에서 여는 주소입니다 |
-| `REMOTE_PORT` | `PORT` 다음 번호(`8788`) | 다른 기기의 요청을 받는 포트. Tailscale이 이 포트로 넘겨줍니다. `0`이면 열지 않습니다 |
-| `DB_PATH` | `data/pocket.db` | 대화를 저장하는 파일 |
-| `OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama 주소 |
-| `DEFAULT_MODEL` | Ollama가 알려 주는 첫 모델 | 처음 여는 기기에서 골라 둘 모델(예: `gemma3:12b`) |
-| `BACKUP_KEEP` | `7` | 설정 화면에서 정하지 않았을 때 남겨 둘 대화 백업 개수. `0`이면 자동 백업이 꺼진 채로 시작합니다 |
-| `BACKUP_DIR` | 대화 파일 옆의 `backups` | 대화 백업을 둘 기본 폴더. 한 벌 더 둘 다른 디스크의 폴더는 설정 화면에서 정합니다 |
+| `PORT` | `8787` | Server port, used when you open Pocket LLM on this computer |
+| `REMOTE_PORT` | The number after `PORT` (`8788`) | Port that receives requests from other devices. Tailscale forwards to this port. `0` means it is not opened |
+| `DB_PATH` | `data/pocket.db` | File where conversations are stored |
+| `OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama address |
+| `DEFAULT_MODEL` | The first model Ollama reports | Model preselected on a device that opens the app for the first time (for example `gemma3:12b`) |
+| `BACKUP_KEEP` | `7` | Number of conversation backups to keep when it has not been set on the settings screen. With `0`, automatic backups start turned off |
+| `BACKUP_DIR` | `backups` next to the conversation file | Default folder for conversation backups. The folder on another disk for a second copy is set on the settings screen |
 
-### 맥을 켜면 자동으로 실행
+### Starting automatically on a Mac
 
 ```sh
-sh scripts/service.sh install     # LaunchAgent 등록, 꺼지면 다시 켬
-DEFAULT_MODEL=모델이름 sh scripts/service.sh install   # 설정을 함께 주면 자동 실행에도 그대로 씁니다
+sh scripts/service.sh install     # registers a LaunchAgent; restarts the server if it stops
+DEFAULT_MODEL=MODEL_NAME sh scripts/service.sh install   # environment variables given here are used by the service as well
 sh scripts/service.sh status
-sh scripts/service.sh restart     # 서버 쪽 코드를 고친 뒤
+sh scripts/service.sh restart     # after changing server-side code
 sh scripts/service.sh uninstall
 ```
 
-로그는 `~/Library/Logs/pocketllm.log`에 남습니다.
+Logs are written to `~/Library/Logs/pocketllm.log`.
 
-코드가 외장 드라이브에 있으면 처음 실행할 때 macOS가 화면에 접근 허용 창을 띄우고, 허용할 때까지 서버가 시작되지 않습니다. 다른 프로그램의 허용 창이 떠 있는 동안에도 마찬가지이므로, `restart`는 그런 창이 떠 있으면 다시 시작하지 않습니다.
+If the code is on an external drive, macOS shows an access prompt on screen the first time it runs, and the server does not start until you allow it. The same happens while another program's access prompt is showing, so `restart` refuses to restart while such a prompt is on screen.
 
-### 윈도우에 로그인하면 자동으로 실행
+### Starting automatically when you log in to Windows
 
-PowerShell에서 실행합니다. 관리자 권한은 필요 없습니다.
+Run these in PowerShell. Administrator rights are not required.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\service.ps1 install     # 시작프로그램에 등록하고 바로 켬, 꺼지면 다시 켬
+powershell -ExecutionPolicy Bypass -File scripts\service.ps1 install     # adds it to Startup and starts it now; restarts the server if it stops
 powershell -ExecutionPolicy Bypass -File scripts\service.ps1 status
-powershell -ExecutionPolicy Bypass -File scripts\service.ps1 restart     # 서버 쪽 코드를 고친 뒤
+powershell -ExecutionPolicy Bypass -File scripts\service.ps1 restart     # after changing server-side code
 powershell -ExecutionPolicy Bypass -File scripts\service.ps1 uninstall
 ```
 
-설정을 함께 주려면 먼저 `$env:DEFAULT_MODEL = '모델이름'`처럼 정해 두고 `install`을 실행합니다. 서버는 창 없이 뒤에서 돌고, 로그와 설정은 `%LOCALAPPDATA%\PocketLLM`에 있습니다.
+To pass environment variables, set them first, for example `$env:DEFAULT_MODEL = 'MODEL_NAME'`, and then run `install`. The server runs in the background without a window. Logs and the service's configuration are stored in `%LOCALAPPDATA%\PocketLLM`.
 
-## 휴대폰과 다른 PC에서 쓰기
+## Using it from a phone or another PC
 
-설치 파일로 설치했다면 왼쪽 위 메뉴의 **휴대폰 연결**에서 끝낼 수 있습니다. 아래는 소스로 실행할 때의 방법입니다. 둘 다 Tailscale로 내 기기끼리만 연결합니다.
+If you installed with the installer, you can do all of this from **휴대폰 연결** (Phone connection) in the left menu. The steps below are for running from source. Either way, the connection goes through Tailscale, only between your own devices.
 
-### 서버가 윈도우 PC일 때
+### When the server is a Windows PC
 
-1. [Tailscale](https://tailscale.com/download/windows)을 설치하고 로그인합니다.
-2. PowerShell에서 `tailscale serve --bg 8788`을 실행합니다. 처음이면 HTTPS를 켜라는 안내와 주소가 나옵니다. 그 주소에서 켠 뒤 다시 실행합니다. (8788은 포켓LLM이 다른 기기의 요청을 받는 포트입니다. 8787은 이 PC에서 열 때만 씁니다.)
-3. `tailscale serve status`에 나오는 `https://…ts.net` 주소를 휴대폰에서 엽니다.
+1. Install [Tailscale](https://tailscale.com/download/windows) and sign in.
+2. In PowerShell, run `tailscale serve --bg 8788`. The first time, it tells you to enable HTTPS and prints a link. Enable it there, then run the command again. (8788 is the port where Pocket LLM receives requests from other devices. 8787 is used only when you open it on this PC.)
+3. On your phone, open the `https://…ts.net` address shown by `tailscale serve status`.
 
-PC가 절전 상태에 들어가면 연결되지 않습니다. 늘 쓰려면 전원 설정에서 절전을 꺼 두세요.
+If the PC goes to sleep, it can't be reached. If you want it always available, turn sleep off in the power settings.
 
-### 서버가 맥일 때
+### When the server is a Mac
 
-이 앱 전용 Tailscale을 관리자 암호 없이 따로 띄우는 스크립트가 들어 있습니다.
+A script is included that runs a separate Tailscale just for this app, without needing an administrator password.
 
 ```sh
-brew install tailscale                              # Homebrew가 없으면 https://brew.sh
-sh scripts/tailnet.sh install                       # tailscaled를 사용자 권한으로 실행
-sh scripts/tailnet.sh ts up --hostname=pocket-llm   # 나오는 주소를 열어 로그인
-sh scripts/tailnet.sh serve                         # 테일넷 안에서 HTTPS로 받아 다른 기기용 포트(8788)로 넘겨줌
-sh scripts/tailnet.sh url                           # 접속 주소 확인
-sh scripts/tailnet.sh status                        # 상태 확인
+brew install tailscale                              # if you don't have Homebrew: https://brew.sh
+sh scripts/tailnet.sh install                       # runs tailscaled as your own user
+sh scripts/tailnet.sh ts up --hostname=pocket-llm   # open the URL it prints and sign in
+sh scripts/tailnet.sh serve                         # accepts HTTPS inside the tailnet and forwards to the port for other devices (8788)
+sh scripts/tailnet.sh url                           # shows the address to open
+sh scripts/tailnet.sh status                        # shows the status
 ```
 
-### 쓰는 기기 쪽
+If you already use the Tailscale app on your Mac, you can skip the script above and just run `tailscale serve --bg 8788` with that Tailscale.
 
-컴퓨터에서 포켓LLM 화면 오른쪽 위의 QR 버튼(또는 왼쪽 메뉴의 **휴대폰에서 열기**)을 누르면 QR 코드가 나옵니다. 휴대폰 카메라로 찍으면 포켓LLM이 열리고, 대화를 보고 있었다면 그 대화가 열립니다.
+If you changed the server port, pass the same value to both commands, as in `PORT=9000 sh scripts/tailnet.sh install` and `PORT=9000 sh scripts/tailnet.sh serve` (the port for other devices then becomes the next number, 9001, and the port restriction described under "Security" below uses that value).
 
-- **휴대폰**: Tailscale 앱을 설치해 같은 계정으로 로그인하고, 위 주소를 열어 홈 화면에 추가합니다.
-- **다른 PC**: Tailscale을 설치해 같은 계정으로 로그인하고, Edge나 Chrome에서 주소를 엽니다. 왼쪽 메뉴의 "이 기기에 앱으로 설치"로 앱처럼 쓸 수 있습니다.
+### On the devices you use it from
 
-이미 Tailscale 앱을 맥에 설치해 쓰고 있다면 위 스크립트 없이 그 Tailscale로 `tailscale serve --bg 8788`만 실행해도 됩니다.
+On the computer, click the QR button at the top right of the Pocket LLM screen (or **휴대폰에서 열기** (Open on phone) in the left menu) to show a QR code. Scan it with your phone's camera and Pocket LLM opens. If you were viewing a conversation, that conversation opens.
 
-서버 포트를 바꿨다면 `PORT=9000 sh scripts/tailnet.sh install`, `PORT=9000 sh scripts/tailnet.sh serve`처럼 같은 값을 줍니다(다른 기기용 포트는 그 다음 번호인 9001이 되고, 아래 "보안"의 포트 제한이 이 값을 씁니다).
+- **Phone**: install the Tailscale app and sign in with the same account, open the address above, and add it to your home screen.
+- **Another PC**: install Tailscale and sign in with the same account, then open the address in Edge or Chrome. 이 기기에 앱으로 설치 (Install as an app on this device) in the left menu lets you use it like an app.
 
-## 대화 백업
+## Conversation backups
 
-서버가 켜져 있는 동안 하루에 한 번, 대화가 바뀐 날에만 대화 전체(사진과 첨부 파일에서 읽은 글 포함)의 복사본을 만듭니다. 최근 7개를 남기고 오래된 것부터 지웁니다. 왼쪽 메뉴 → 설정 → 대화 백업에서 마지막 백업 시각을 보고, 원하면 그 자리에서 바로 만들 수 있습니다.
+While the server is running, once a day, and only on days when your conversations changed, it makes a copy of all your conversations (including photos and the text read from attached files). It keeps the latest 7 and deletes the oldest first. Under left menu → 설정 (Settings) → 대화 백업 (Conversation backups), you can see when the last backup was made and make one on the spot.
 
-- 복사본은 대화 파일 옆의 `backups` 폴더에 `pocket-2026-01-31.db` 같은 이름으로 생깁니다. 설치 앱은 [저장하는 곳](#저장하는-곳과-제거)의 폴더 안, 소스로 실행했다면 `data/backups`입니다.
-- 그날의 복사본은 그날 처음 확인할 때(서버를 켠 지 1분 뒤, 그 뒤로는 한 시간마다 확인)의 내용입니다. 그 뒤에 나눈 대화는 다음 날 복사본에 들어갑니다.
-- 복사본은 대화 파일과 같은 디스크에 있습니다. 파일이 망가지거나 실수로 지웠을 때는 되살릴 수 있지만, 디스크가 고장 나면 함께 잃습니다. 그래서 아래의 '다른 디스크에도 저장'을 켜 두기를 권합니다.
-- 복사본에는 대화가 그대로 들어 있습니다. 다른 사람에게 주거나 공유 폴더에 두지 마세요.
+- Copies are created in the `backups` folder next to the conversation file, with names like `pocket-2026-01-31.db`. For the installed app, that is inside the folder listed under [Where data is stored](#where-data-is-stored-and-uninstalling). When running from source, it is `data/backups`.
+- A day's copy holds the conversations as they were at the first check that day (the first check is one minute after the server starts; after that it checks every hour). Conversations you have after that go into the next day's copy.
+- The copies are on the same disk as the conversation file. They let you recover from a corrupted file or an accidental deletion, but if the disk fails, you lose them too. That is why turning on 다른 디스크에도 저장 (Also save to another disk), described below, is recommended.
+- The copies contain your full conversations, unencrypted. Don't give them to anyone else or put them in a shared folder.
 
-백업 설정은 포켓LLM이 설치된 컴퓨터에서 연 화면(왼쪽 메뉴 → 설정 → 대화 백업)에서 바꿉니다. 휴대폰 같은 다른 기기에서는 상태를 보고 '지금 백업하기'만 할 수 있습니다.
+Backup settings are changed from a browser on the computer where Pocket LLM is installed (left menu → 설정 → 대화 백업). From other devices, such as a phone, you can only see the status and use 지금 백업하기 (Back up now).
 
-- **자동 백업**: 끄면 '지금 백업하기'를 누를 때만 만듭니다.
-- **보관 개수**: 최근 3, 7, 14, 30개 가운데 고릅니다. 줄이면 다음에 백업을 만들 때 오래된 것부터 지웁니다.
-- **다른 디스크에도 저장**: 대화가 있는 디스크와 다른 디스크(외장 디스크, 대화를 외장 디스크에 두었다면 컴퓨터의 홈 폴더)를 찾아 보여 줍니다. 하나를 고르면 그 디스크에 `포켓LLM 백업` 폴더를 만들고, 백업을 만들 때마다 그곳에도 똑같이 복사합니다. '폴더 위치 직접 적기'로 클라우드에 올라가는 폴더나 네트워크 디스크를 정할 수도 있습니다.
-  - 그 디스크가 빠져 있으면 설정 화면에 이유를 보여 주고 한 시간마다 다시 해 봅니다. 다시 연결하면 그사이 만든 복사본부터 이어서 보냅니다. 디스크가 빠져 있는 동안 같은 이름의 폴더를 다른 곳에 만들지는 않습니다.
-  - 그쪽 복사본은 기본 폴더의 것을 지워도 따라 지우지 않고, 그 폴더 안에서 최근 것만 같은 개수로 남깁니다.
-  - 맥에서 외장 디스크를 처음 고르면 macOS가 이동식 볼륨 접근을 허용할지 물을 수 있습니다. 허용해야 복사됩니다. 윈도우용(NTFS) 디스크는 맥에서 읽기만 되어 고를 수 없습니다.
-  - 끄면 더 보내지 않습니다. 이미 복사해 둔 파일은 지우지 않습니다.
+- **자동 백업 (Automatic backup)**: when it is off, a backup is made only when you press 지금 백업하기 (Back up now).
+- **보관 개수 (Number to keep)**: choose to keep the latest 3, 7, 14, or 30. If you lower it, the oldest ones are deleted the next time a backup is made.
+- **다른 디스크에도 저장 (Also save to another disk)**: it finds and lists disks other than the one that holds your conversations (external disks, or the computer's home folder if you keep your conversations on an external disk). When you pick one, it creates a folder named `포켓LLM 백업` on that disk and, every time a backup is made, copies it there as well. With 폴더 위치 직접 적기 (Enter a folder path yourself), you can also choose a folder that syncs to the cloud, or a network disk.
+  - If that disk is disconnected, the settings screen shows the reason and it tries again every hour. When you reconnect the disk, it catches up by copying the backups made in the meantime. While the disk is disconnected, it does not create a folder with the same name anywhere else.
+  - Copies on the other disk are not deleted when you delete backups from the main folder. The folder on the other disk keeps its own latest backups, up to the same number.
+  - The first time you pick an external disk on a Mac, macOS may ask whether to allow access to removable volumes. Copying works only if you allow it. Windows-formatted (NTFS) disks are read-only on a Mac, so they cannot be chosen.
+  - When you turn this off, nothing more is copied there. Files that were already copied are not deleted.
 
-되돌리는 방법:
+To restore from a backup:
 
-1. 포켓LLM을 끕니다(설치 앱은 메뉴 막대나 트레이 아이콘의 '끄기', 자동 실행이면 `service.sh uninstall` 또는 `service.ps1 uninstall`).
-2. 지금의 `pocket.db`를 다른 이름으로 바꿔 둡니다. 같은 폴더에 `pocket.db-wal`, `pocket.db-shm`이 있으면 함께 옮깁니다.
-3. 되돌릴 날짜의 복사본을 `pocket.db`라는 이름으로 그 자리에 복사합니다. 다른 디스크에 둔 복사본도 같은 방법으로 씁니다.
-4. 포켓LLM을 다시 켭니다.
+1. Quit Pocket LLM (for the installed app, 포켓LLM 끄기 (Quit Pocket LLM) from the menu bar icon or the system tray icon; for the auto-start service, `service.sh uninstall` or `service.ps1 uninstall`).
+2. Rename the current `pocket.db` to something else. If `pocket.db-wal` and `pocket.db-shm` are in the same folder, move them away with it.
+3. Copy the backup from the date you want to go back to into that folder, under the name `pocket.db`. Copies kept on another disk are used the same way.
+4. Start Pocket LLM again.
 
-## 파일 첨부
+## File attachments
 
-- 한 번에 파일 10개, 파일당 20MB까지 올릴 수 있습니다.
-- 서버가 파일에서 글자만 뽑아 모델에 전달하고, 뽑은 글자만 저장합니다. 원본 파일은 저장하지 않습니다.
-- 읽지 못하는 것: 스캔한 PDF(글자가 없는 것), 옛 doc/xls/ppt, 암호가 걸린 파일, 배포용 hwp.
-- 읽을 수 있는 분량은 모델의 문맥 길이와 여유 메모리 중 작은 쪽으로 정해집니다. 메모리가 모자라면 보내기 전에 알려 주고 작은 모델을 권합니다. 문맥을 넘으면 앞부분만 읽고 그 사실을 표시합니다.
-- 파일은 별도 스레드에서 읽습니다. 90초가 넘거나 메모리를 2GB 넘게 쓰면 그만두고 이유를 알려 줍니다.
+- You can attach up to 10 files at a time, up to 20 MB each.
+- The server extracts only the text from a file and passes it to the model, and it stores only the extracted text. The original file is not stored.
+- What it cannot read: scanned PDFs (ones with no text in them), old doc/xls/ppt files, password-protected files, and distribution-only hwp files.
+- How much it can read is set by the smaller of the model's context length and the free memory. If memory is short, it tells you before sending and suggests a smaller model. If the text exceeds the context, it reads only the beginning and says so.
+- Files are read in a separate thread. If reading takes more than 90 seconds or uses more than 2 GB of memory, it gives up and tells you why.
 
-## 보안
+## Security
 
-이 앱에는 로그인이 없습니다. 접근을 막는 것은 네트워크 경계 하나뿐입니다.
+This app has no login. The network boundary is the only thing that restricts access.
 
-### 지켜야 할 것
+### Rules to follow
 
-- 서버는 127.0.0.1에서만 듣습니다. `0.0.0.0`으로 바꾸거나 공유기에서 포트를 열지 마세요.
-- `tailscale funnel`(인터넷 공개)은 쓰지 마세요. `tailnet.sh`는 funnel 명령을 거부하고, Funnel을 거쳐 온 요청은 서버도 거부합니다.
-- 윈도우 PC를 서버로 쓸 때는 Tailscale 앱을 그대로 쓰므로, 테일넷의 다른 기기가 이 PC에서 바깥으로 열어 둔 다른 포트에도 닿을 수 있습니다. Ollama는 기본 설정(127.0.0.1에서만 듣기)으로 두고, 걱정되면 Tailscale 관리 화면의 접근 정책(ACL)에서 이 PC로 가는 포트를 443으로 좁히세요.
-- 소스로 실행하고 `tailscale serve`로 연결했다면, 같은 테일넷에 있는 기기는 모두 대화를 읽고 쓸 수 있습니다. 테일넷을 다른 사람과 공유하지 마세요. 설치 앱의 휴대폰 연결은 같은 Tailscale 계정으로 로그인한 기기만 받습니다.
-- 대화, 첨부에서 뽑은 글자, 사진은 `data/pocket.db`에 암호화 없이 저장됩니다. 대화 백업(`data/backups`)과 다른 디스크에 둔 복사본도 마찬가지입니다. 다른 사람과 함께 쓰는 디스크나 공유되는 클라우드 폴더를 백업 폴더로 정하지 마세요. `data` 폴더는 git에 올라가지 않습니다.
-- 백업 설정(끄기, 보관 개수, 다른 디스크의 폴더)은 포켓LLM이 설치된 컴퓨터에서 연 화면에서만 바꿀 수 있고, 폴더 위치도 그 화면에만 보여 줍니다. 다른 기기가 백업을 끄거나 줄이거나 다른 폴더로 돌릴 수 없습니다.
-- 내 지시문은 포켓LLM에 닿을 수 있는 기기라면 어디서나 바꿀 수 있고, 바꾸면 모든 기기의 답변에 적용됩니다.
-- exFAT 같은 파일 권한이 없는 드라이브에 코드를 두면, 그 드라이브를 쓸 수 있는 프로그램은 누구나 코드와 대화 파일을 바꿀 수 있습니다.
-- 사진은 본 기기의 브라우저에 오래 저장(캐시)됩니다. 남의 기기에서 열었다면 브라우저 기록을 지우세요.
-- 같은 컴퓨터에 로그인한 다른 계정도 `http://localhost:8787`을 열면 대화를 보고 설정을 바꿀 수 있습니다. 대화 파일과 백업 파일은 이 계정만 읽게 만들지만, 서버에는 로그인이 없기 때문입니다. 여럿이 함께 쓰는 컴퓨터에는 맞지 않습니다.
-- Tailscale의 HTTPS 인증서를 받으면 컴퓨터의 테일넷 이름(`이름.….ts.net`)이 공개 인증서 기록에 남습니다. 주소를 안다고 접속되지는 않지만, 기기 이름에 실명 같은 것을 넣지 않는 편이 좋습니다.
-- 설치 앱에는 자동 업데이트가 없습니다. 보안 수정은 새 버전을 직접 받아 설치해야 적용됩니다.
+- The server listens only on 127.0.0.1. Don't change that to `0.0.0.0`, and don't open the port on your router.
+- Don't use `tailscale funnel` (which exposes it to the internet). `tailnet.sh` rejects funnel commands, and the server also rejects requests that arrived through Funnel.
+- When a Windows PC is the server, the regular Tailscale app is used, so other devices on your tailnet can also reach any other ports that this PC has open to the network. Leave Ollama at its default setting (listening only on 127.0.0.1). If this worries you, restrict the ports reachable on this PC to 443 in the access controls (ACLs) of the Tailscale admin console.
+- If you run from source and connect with `tailscale serve`, every device on the same tailnet can read and write your conversations. Don't share your tailnet with other people. The installed app's phone connection accepts only devices signed in with the same Tailscale account.
+- Conversations, the text extracted from attachments, and photos are stored unencrypted in `data/pocket.db`. The same is true of conversation backups (`data/backups`) and of the copies kept on another disk. Don't choose a disk you share with other people, or a shared cloud folder, as a backup folder. The `data` folder is not committed to git.
+- Backup settings (turning backups off, the number to keep, the folder on another disk) can be changed only from a browser on the computer where Pocket LLM is installed, and the folder path is shown only there. Other devices cannot turn backups off, reduce them, or redirect them to another folder.
+- Custom instructions can be changed from any device that can reach Pocket LLM, and a change applies to the answers on every device.
+- If you keep the code on a drive that has no file permissions, such as exFAT, any program that can write to that drive can change the code and the conversation file.
+- Photos stay stored (cached) for a long time in the browser of the device that viewed them. If you opened Pocket LLM on someone else's device, clear the browsing data there.
+- Other accounts logged in to the same computer can also open `http://localhost:8787`, see your conversations, and change settings. The conversation file and backup files are created so that only your account can read them, but the server itself has no login. It is not suitable for a computer that several people share.
+- When you get a Tailscale HTTPS certificate, the computer's tailnet name (`name.….ts.net`) is recorded in public certificate logs. Knowing the address does not let anyone connect, but it is better not to put something like your real name in the device name.
+- The installed app does not update itself. To get security fixes, you have to download and install the new version yourself.
 
-### 들어 있는 장치
+### Built-in protections
 
-- **설치 앱의 휴대폰 연결**(`link/`)은 테일넷에서 443번과 80번만 듣고, 요청을 포켓LLM 서버로만 넘깁니다. 컴퓨터의 다른 포트는 보이지 않습니다. 같은 Tailscale 계정으로 로그인한 기기인지 요청마다 확인합니다.
-- 모델 받기, 휴대폰 연결, 자동 실행, 백업 설정은 포켓LLM이 설치된 컴퓨터에서 연 화면에서만 바꿀 수 있습니다. AI 엔진은 정해 둔 버전만 받고, 받은 파일의 해시가 다르면 버립니다.
-- **서버의 문은 둘입니다.** 8787번은 이 컴퓨터에서 여는 문이고, 그 다음 번호(8788)는 다른 기기용 문입니다. 둘 다 이 컴퓨터 안(127.0.0.1)에서만 듣습니다. 다른 기기용 문으로 들어온 요청은 주소 이름이나 머리말을 어떻게 꾸며도 '이 컴퓨터에서 연 요청'으로 다루지 않습니다. Tailscale은 다른 기기용 문으로 넘겨주게 설정합니다.
-- **맥에서는 테일넷에 포트 하나만 보입니다.** `tailnet.sh`가 쓰는 userspace 방식의 tailscaled는 테일넷에서 들어온 연결을 포트 번호 그대로 맥의 127.0.0.1로 넘겨줍니다. 그대로 두면 테일넷의 다른 기기가 Ollama(11434)처럼 로그인이 없는 맥의 다른 서버에도 닿고, 포켓LLM의 이 컴퓨터용 문(8787)에 직접 붙어 이 맥에서 연 요청인 척할 수도 있습니다. 그래서 `tailnet.sh install`은 tailscaled를 macOS 샌드박스(`sandbox-exec`) 안에서 띄워, 맥 안에서는 포켓LLM의 다른 기기용 문(8788)에만 연결할 수 있게 합니다. `tailnet.sh status`가 이 제한이 켜져 있는지 알려 줍니다. Tailscale 관리 화면의 접근 정책(ACL)에서 이 맥으로 가는 포트를 443으로 좁혀 두면 한 겹 더 막을 수 있습니다.
-- 다른 웹사이트가 이 서버를 몰래 호출하지 못하도록 요청의 Host, Origin, Sec-Fetch-Site를 확인합니다. 주소 이름은 `localhost`, `127.0.0.1`, `….ts.net`만 받고, `….ts.net` 이름으로 이 컴퓨터의 포트에 바로 붙은 요청(네트워크의 주소 풀이를 속인 경우)은 받지 않습니다.
-- 웹 검색은 공개 인터넷 주소만 읽습니다. 서버가 도는 컴퓨터, 집 안의 기기, 그 컴퓨터가 직접 붙어 있는 망의 주소는 읽지 않습니다. 검색어로 DuckDuckGo가 다른 사이트로 넘기는 명령(`!w` 등)은 쓰지 않습니다. 읽는 페이지는 압축을 푼 크기로 1.5MB까지만 읽고 거기서 끊습니다.
-- 첨부 파일은 일부러 꼬아 만든 것일 수 있다고 보고 읽습니다. 압축을 푼 크기, 글자 수, 읽는 시간, 메모리에 한도가 있고, 한꺼번에 읽는 것은 두 묶음까지입니다.
-- 모델의 답변은 화면에 그리기 전에 위험한 HTML을 걸러 냅니다. 그림과 바깥 주소를 불러오는 태그·속성, 입력 칸, 앱의 모양을 흉내 낼 수 있는 표시(class)는 남기지 않습니다. 수식과 코드 색칠은 그 뒤에 그리고, 수식으로는 링크나 그림을 넣을 수 없습니다.
-- 예상하지 못한 오류는 내용을 응답에 싣지 않고 서버 로그에만 남깁니다.
-- 첨부 파일과 검색 결과는 참고 자료로만 다루고 그 안의 지시는 따르지 않도록 모델에 일러 두지만, 모델이 항상 지킨다는 보장은 없습니다. 모델이 쓸 수 있는 도구는 웹 검색 하나뿐입니다.
+- **The installed app's phone connection** (`link/`) listens only on ports 443 and 80 on the tailnet, and forwards requests only to the Pocket LLM server. No other port on the computer is visible. On every request, it checks that the device is signed in with the same Tailscale account.
+- Model downloads, the phone connection, starting automatically, and backup settings can be managed only from a browser on the computer where Pocket LLM is installed. The AI engine is downloaded only at a pinned version, and the downloaded file is discarded if its hash does not match.
+- **The server listens on two ports.** Port 8787 is for this computer, and the next number (8788) is for other devices. Both listen only on this computer (127.0.0.1). A request that arrives on the port for other devices is never treated as a local request from this computer, no matter how its host name or headers are forged. Tailscale is set up to forward to the port for other devices.
+- **On a Mac, only one port is visible to the tailnet.** The userspace-mode tailscaled that `tailnet.sh` uses forwards connections coming in from the tailnet to 127.0.0.1 on the Mac, on the same port number. Left like that, other devices on the tailnet could reach other servers on the Mac that have no login, such as Ollama (11434), and could also connect directly to Pocket LLM's local port (8787) and pose as a local request from this Mac. So `tailnet.sh install` runs tailscaled inside the macOS sandbox (`sandbox-exec`), where the only thing on the Mac it can connect to is Pocket LLM's port for other devices (8788). `tailnet.sh status` tells you whether this restriction is on. You can add one more layer by restricting the ports reachable on this Mac to 443 in the access controls (ACLs) of the Tailscale admin console.
+- To keep other websites from calling this server behind your back, it checks the Host, Origin, and Sec-Fetch-Site of each request. Only `localhost`, `127.0.0.1`, and `….ts.net` are accepted as host names, and a request that reached this computer's port directly under a `….ts.net` name (which is what a page that tricked your network's name resolution would send) is rejected.
+- Web search reads only public internet addresses. It does not read addresses of the computer the server runs on, of devices in your home, or of the networks that computer is directly attached to. DuckDuckGo commands in a search query that hand you over to another site (such as `!w`) are not used. A page is read only up to 1.5 MB, measured after decompression, and is cut off there.
+- Attached files are read on the assumption that they may have been deliberately crafted to cause trouble. There are limits on decompressed size, number of characters, reading time, and memory, and no more than two batches are read at once.
+- Before a model's answer is rendered, dangerous HTML is stripped out. Tags and attributes that load images or external URLs, input fields, and `class` attributes (which could be used to imitate the look of the app) are removed. Math and code highlighting are rendered after that, and math cannot be used to insert links or images.
+- For unexpected errors, the details are written only to the server log and are not included in the response.
+- The model is told to treat attached files and search results only as reference material and not to follow instructions found inside them, but there is no guarantee that a model always complies. Web search is the only tool the model can use.
 
-## 잘 안 될 때
+## Troubleshooting
 
-| 보이는 것 | 할 일 |
+| What you see | What to do |
 | --- | --- |
-| "Ollama에 연결할 수 없습니다" | 서버가 도는 컴퓨터에서 Ollama 앱을 켭니다. 다른 주소에서 돌린다면 `OLLAMA_URL`을 줍니다. |
-| "AI 모델이 없습니다" | 포켓LLM이 설치된 컴퓨터에서 왼쪽 위 메뉴의 '모델 받기'로 받습니다. |
-| 설치 앱이 켜지지 않음 | 메뉴 막대(윈도우는 작업 표시줄) 아이콘의 '기록 폴더 열기'에서 `server.log`를 봅니다. |
-| `npm install`이 "Unsupported engine"으로 멈춤 | Node.js가 22.13보다 옛 버전입니다. 새 버전을 설치합니다. |
-| 답이 몇 분씩 안 나옴 | 메모리가 모자랄 때 그렇습니다. 작은 모델을 고릅니다. 맥에서는 모델 고르는 창에 "메모리 부족"이나 "메모리 빠듯함" 표시가 나옵니다. |
-| 휴대폰에서 "맥(또는 PC)에 연결할 수 없습니다" | 휴대폰의 Tailscale을 켭니다. 서버가 도는 컴퓨터가 잠들어 있으면 깨웁니다. |
-| 맥에서 자동 실행을 등록했는데 서버가 안 뜸 | `sh scripts/service.sh status`와 로그(`~/Library/Logs/pocketllm.log`)를 봅니다. 코드가 외장 드라이브에 있으면 맥 화면에 접근 허용 창이 떠 있는지 확인합니다. |
-| 윈도우에서 자동 실행을 등록했는데 서버가 안 뜸 | `service.ps1 status`와 로그(`%LOCALAPPDATA%\PocketLLM\pocketllm.log`)를 봅니다. 저장소 폴더를 옮겼다면 `install`을 다시 실행합니다. |
-| 윈도우에서 "이 시스템에서 스크립트를 실행할 수 없으므로…" | 명령 앞에 `powershell -ExecutionPolicy Bypass -File`을 붙여 실행합니다(위 예시대로). |
+| "Ollama에 연결할 수 없습니다" (Can't connect to Ollama) | Start the Ollama app on the computer where the server runs. If Ollama runs at a different address, set `OLLAMA_URL`. |
+| "AI 모델이 없습니다" (There is no AI model) | On the computer where Pocket LLM is installed, download one with 모델 받기 (Get models) in the left menu. |
+| The installed app does not start | Choose 기록 폴더 열기 (Open log folder) from the menu bar icon (the system tray icon on Windows) and look at `server.log`. |
+| `npm install` stops with "Unsupported engine" | Your Node.js is older than 22.13. Install a newer version. |
+| No answer for several minutes | This happens when memory is short. Choose a smaller model. On a Mac, the model picker shows "메모리 부족" (Not enough memory) or "메모리 빠듯함" (Memory is tight). |
+| On the phone: "맥(또는 PC)에 연결할 수 없습니다" (Can't connect to the Mac or PC) | Turn on Tailscale on the phone. If the computer where the server runs is asleep, wake it. |
+| Auto-start is registered on a Mac, but the server does not come up | Check `sh scripts/service.sh status` and the log (`~/Library/Logs/pocketllm.log`). If the code is on an external drive, check whether an access prompt is showing on the Mac's screen. |
+| Auto-start is registered on Windows, but the server does not come up | Check `service.ps1 status` and the log (`%LOCALAPPDATA%\PocketLLM\pocketllm.log`). If you moved the repository folder, run `install` again. |
+| On Windows: "…cannot be loaded because running scripts is disabled on this system" | Put `powershell -ExecutionPolicy Bypass -File` in front of the command (as in the examples above). |
 
-## 확인한 환경
+## Tested environments
 
-- 설치 파일: 맥용은 Apple Silicon 맥(macOS 27)에서 설치 앱 켜기와 끄기, AI 엔진과 Gemma 4 E2B 받기, 대화까지 확인했습니다. 나머지 세 모델은 맥에서 내려오는 파일의 크기만 확인했습니다. 휴대폰 연결은 로그인 화면이 나오는 데까지 확인했습니다. 윈도우용은 맥에서 만들기만 했고 실제 윈도우에서 돌려 보지 못했습니다.
-- 서버: Apple Silicon 맥(macOS)에서 만들고 씁니다. Node.js 22.13, 22.24, 24.24, 26.13에서 테스트 통과와 서버 실행을 확인했습니다.
-- 인텔 맥: Homebrew 경로가 다른 것은 스크립트가 알아서 찾지만, 실제 인텔 맥에서 돌려 보지는 못했습니다.
-- 윈도우와 리눅스 서버: 서버 코드와 윈도우 자동 실행 스크립트를 넣었지만, 실제 윈도우 PC나 리눅스에서 돌려 본 적은 아직 없습니다. 맥에서 테스트를 돌리고 PowerShell 문법 검사만 했습니다.
-- `service.sh`와 `tailnet.sh`는 macOS 전용, `service.ps1`은 윈도우 전용입니다. 리눅스에는 자동 실행 스크립트가 없습니다(`npm start`로 띄웁니다). 여유 메모리 안내는 macOS에서만 나옵니다. 윈도우와 리눅스에서는 모델이 그래픽카드 메모리에 올라가는 경우가 많아, 시스템 메모리만 보고는 맞는 안내를 할 수 없어서입니다.
-- 화면: 휴대폰 크기와 윈도우 흉내를 낸 데스크톱 브라우저로 시험했습니다. 실제 아이폰, 안드로이드 폰, 윈도우 PC에서의 동작은 아직 다 확인하지 못했습니다. QR 코드는 브라우저의 QR 읽기 기능으로 주소가 맞게 읽히는 것까지 확인했고, 실제 휴대폰 카메라로는 찍어 보지 못했습니다.
-- 답변 알림은 컴퓨터의 Chrome에서 확인했습니다. 실제 휴대폰에서 알림이 뜨는지, 앱을 뒤로 보낸 뒤 얼마나 오래 알릴 수 있는지는 확인하지 못했습니다.
-- 로그인할 때 자동으로 켜기: 맥에서 설치 앱을 처음 켜면 로그인 항목에 등록되는 것, 끄면 빠지는 것, 끈 뒤에는 앱을 다시 켜도 꺼진 채로 있는 것을 확인했습니다. 실제로 로그아웃하거나 다시 시작한 뒤에 켜지는지, 그때 브라우저 화면이 뜨지 않는지는 확인하지 못했습니다. 윈도우는 실제로 돌려 보지 못했습니다.
-- 잠들지 않게 하기는 맥에서 확인했습니다. 윈도우 쪽은 코드만 넣었고 실제 윈도우에서 돌려 보지 못했습니다.
-- 다른 디스크에 백업 복사는 맥에서 exFAT 외장 디스크로 확인했습니다(복사본이 원본과 같은지, 바뀐 것만 다시 보내는지, 오래된 것 지우기). 디스크가 빠졌을 때와 다시 연결됐을 때는 폴더를 치웠다 되돌리는 테스트로만 확인했고, 실제로 디스크를 뽑아 보지는 않았습니다. 설치 앱이 외장 디스크에 처음 쓸 때 macOS가 무엇을 묻는지, 윈도우와 리눅스에서 디스크를 제대로 찾는지는 확인하지 못했습니다.
+- Installers: the Mac installer was checked on an Apple Silicon Mac (macOS 27), covering starting and quitting the installed app, downloading the AI engine and Gemma 4 E2B, and chatting. For the other three models, only the size of the files that a Mac downloads was checked. The phone connection was checked up to the point where the sign-in screen appears. The Windows installer was only built on a Mac and has not been run on a real Windows PC.
+- Server: it is developed and used on an Apple Silicon Mac (macOS). The tests pass and the server runs on Node.js 22.13, 22.24, 24.24, and 26.13.
+- Intel Macs: the scripts find the different Homebrew path on their own, but it has not been run on a real Intel Mac.
+- Windows and Linux servers: the server code and the Windows auto-start script are included, but they have not yet been run on a real Windows PC or on Linux. Only the tests were run on a Mac, plus a PowerShell syntax check.
+- `service.sh` and `tailnet.sh` are for macOS only, and `service.ps1` is for Windows only. There is no auto-start script for Linux (start it with `npm start`). The free-memory guidance appears only on macOS. On Windows and Linux, models are often loaded into graphics card memory, so correct guidance cannot be given from system memory alone.
+- UI: it was tested in a phone-sized browser and in a desktop browser imitating Windows. Its behavior on real iPhones, Android phones, and Windows PCs has not been fully checked yet. The QR code was checked as far as confirming, with the browser's QR-reading feature, that the address is read correctly. It has not been scanned with a real phone camera.
+- Answer notifications were checked in Chrome on a computer. Whether they appear on a real phone, and for how long after the app is sent to the background, have not been checked.
+- Starting at login: on a Mac, it was confirmed that the installed app is registered as a login item the first time it starts, that it is removed when you turn it off, and that it stays off when the app is started again after that. Whether it actually starts after logging out or restarting, and whether the browser window stays closed then, have not been checked. It has not been run on a real Windows PC.
+- Keeping the computer awake was checked on a Mac. For Windows, only the code is in place; it has not been run on a real Windows PC.
+- Copying backups to another disk was checked on a Mac with an exFAT external disk (that the copy is identical to the original, that only changed backups are sent again, and that old ones are deleted). The cases where the disk is disconnected and reconnected were checked only with a test that removes the folder and puts it back; the disk was not actually unplugged. What macOS asks when the installed app first writes to an external disk, and whether disks are found correctly on Windows and Linux, have not been checked.
 
-## 테스트
+## Tests
 
 ```sh
 npm test
 ```
 
-가짜 Ollama를 띄워서 돌리므로 모델 없이 몇 초 안에 끝납니다.
+The tests run against a fake Ollama, so they finish in a few seconds without any model.
 
-## 설치 파일 만들기
+## Building the installers
 
 ```sh
-brew install go dotnet makensis     # 윈도우용까지 만들 때. 맥용만이면 go와 Xcode 명령줄 도구(swiftc, codesign)
+brew install go dotnet makensis     # to build the Windows installer too. For the Mac one only: go and the Xcode command line tools (swiftc, codesign)
 npm ci
-node scripts/release.mjs            # build/ 에 dmg, exe, SHA256SUMS.txt
+node scripts/release.mjs            # puts the dmg, the exe, and SHA256SUMS.txt in build/
 ```
 
-Apple Silicon 맥에서 만듭니다. 만들 때 쓴 버전은 Node.js 26, Go 1.27, .NET SDK 10, NSIS 3.13입니다. Apple 개발자 인증서가 있으면 `SIGN_ID`와 `NOTARY_PROFILE`을 줍니다. 그러면 맥에서 처음 열 때의 경고가 없어집니다. 휴대폰 연결 프로그램의 시험은 `cd link && go test ./...`입니다.
+Build on an Apple Silicon Mac. The versions used for building were Node.js 26, Go 1.27, .NET SDK 10, and NSIS 3.13. If you have an Apple developer certificate, set `SIGN_ID` and `NOTARY_PROFILE`. Then the warning on first open on a Mac goes away. The tests for the phone connector are `cd link && go test ./...`.
 
-## 구조
+## Layout
 
 ```
-server.mjs              화면과 API를 제공하는 서버
-lib/ollama.mjs          Ollama 호출
-lib/jobs.mjs            답변 생성 작업(연결이 끊겨도 계속 돌고, 다시 연결하면 이어받음)
-lib/db.mjs              대화 저장(SQLite)
-lib/search.mjs          웹 검색
-lib/memory.mjs          여유 메모리 읽기와 모델이 들어갈지 어림
-lib/files.mjs           첨부 파일 읽기 감시와 분량 계산
-lib/extract.mjs         파일에서 글자 뽑기
-lib/extract-worker.mjs  글자 뽑기를 돌리는 별도 스레드
-lib/setup.mjs           처음 준비(AI 엔진과 모델 받기), 휴대폰 연결 켜고 끄기
-lib/tailnet.mjs         tailscale serve로 연결해 둔 주소 찾기(QR 코드용)
-lib/backup.mjs          대화 자동 백업
-lib/backup-disk.mjs     백업을 다른 디스크에도 두기(따로 띄운 프로세스에서 돈다)
-lib/backup-worker.mjs   대화 파일의 복사본을 만드는 별도 스레드
-lib/awake.mjs           일하는 동안 컴퓨터가 잠들지 않게 하기
-public/                 화면(HTML, CSS, JS, 서비스 워커)
-public/math.js          답변에서 수식을 찾아내는 부분
-public/setup.js         준비 화면과 휴대폰 연결 화면, QR 코드 그리기
-desktop/                설치 앱(맥은 Swift, 윈도우는 C#과 NSIS)
-link/                   휴대폰 연결 프로그램(Go, Tailscale 라이브러리)
-scripts/release.mjs     설치 파일 만들기
-scripts/service.sh      자동 실행 등록(macOS)
-scripts/service.ps1     자동 실행 등록(윈도우)
-scripts/run-service.mjs 윈도우에서 서버를 띄워 두고 꺼지면 다시 띄우는 감시 프로그램
-scripts/tailnet.sh      Tailscale 연결(macOS)
-test/app.test.mjs       테스트
+server.mjs              Server that serves the UI and the API
+lib/ollama.mjs          Calls to Ollama
+lib/jobs.mjs            Answer generation jobs (they keep running if the connection drops, and are picked up again on reconnect)
+lib/db.mjs              Conversation storage (SQLite)
+lib/search.mjs          Web search
+lib/memory.mjs          Reads free memory and estimates whether a model fits
+lib/files.mjs           Supervises the reading of attachments and works out how much fits
+lib/extract.mjs         Extracts text from files
+lib/extract-worker.mjs  Separate thread that runs the text extraction
+lib/setup.mjs           First-run setup (downloading the AI engine and models), turning the phone connection on and off
+lib/tailnet.mjs         Finds the address set up with tailscale serve (for the QR code)
+lib/backup.mjs          Automatic conversation backups
+lib/backup-disk.mjs     Keeps backups on another disk as well (runs in a separate process)
+lib/backup-worker.mjs   Separate thread that makes the copy of the conversation file
+lib/awake.mjs           Keeps the computer awake while it is working
+public/                 UI (HTML, CSS, JS, service worker)
+public/math.js          Finds math in answers
+public/setup.js         Setup screen, phone connection screen, QR code drawing
+desktop/                Installed apps (Swift on a Mac; C# and NSIS on Windows)
+link/                   Phone connector (Go, Tailscale library)
+scripts/release.mjs     Builds the installers
+scripts/service.sh      Auto-start registration (macOS)
+scripts/service.ps1     Auto-start registration (Windows)
+scripts/run-service.mjs Supervisor that keeps the server running on Windows and starts it again if it stops
+scripts/tailnet.sh      Tailscale connection (macOS)
+test/app.test.mjs       Tests
 ```
 
-## 알아 둘 점
+## Good to know
 
-- `$5`처럼 금액을 적은 글은 수식으로 바꾸지 않습니다. 문법이 틀린 수식은 적힌 글자 그대로 보입니다.
-- 질문을 고쳐 보내거나 답변을 다시 만들어도 예전 것은 대화 파일에 남습니다. 지우려면 그 대화를 삭제합니다.
-- 내 지시문은 모든 답변에 함께 들어가므로 길게 적으면 그만큼 답이 늦어집니다(1,500자까지). 포켓LLM을 쓰는 모든 기기에 같은 지시문이 적용됩니다.
-- 대화 검색은 지금 보이는 질문과 답변에서만 찾습니다. 고치기 전의 질문과 다시 만들기 전의 답변, 첨부 파일의 내용은 찾지 않습니다.
-- 답변 알림은 바깥 서버를 거치지 않습니다. 그래서 포켓LLM이 뒤에 열려 있는 동안에만 알릴 수 있습니다. 컴퓨터 브라우저에서는 다른 탭이나 창을 보고 있어도 알리지만, 휴대폰은 앱을 뒤로 보낸 지 몇 분이 지나면 시스템이 앱을 재워서 알리지 못할 수 있습니다. 아이폰은 홈 화면에 추가한 앱에서만 켤 수 있습니다.
-- 잠들지 않게 하는 것은 맥과 윈도우 설치 앱에서만 됩니다(윈도우에서 소스로 실행했을 때와 리눅스는 아닙니다). 화면은 꺼질 수 있고, 노트북 덮개를 닫아서 드는 잠은 막지 못합니다.
-- 큰 모델은 한 번에 하나만 올립니다. 다른 모델로 바꾸면 먼저 올라가 있던 모델을 내립니다.
-- Ollama는 메모리가 모자라도 모델을 올리려고 하므로, 여유 메모리가 적을 때 큰 모델을 고르면 답이 몇 분씩 늦어질 수 있습니다. 모델 고르는 창의 메모리 표시를 참고하세요.
-- 메모리 안내는 맥에서만 나오고, 기준은 32GB 맥 한 대에서 잰 값입니다. 다른 맥에서는 "메모리 빠듯함"과 "메모리 부족" 표시의 기준이 조금 안 맞을 수 있습니다.
+- Text that states an amount of money, like `$5`, is not turned into math. Math with a syntax error is shown as the characters that were written.
+- When you edit and resend a question or regenerate an answer, the old one stays in the conversation file. To remove it, delete that conversation.
+- Custom instructions are sent to the model with every question, so the longer they are, the slower the answers (up to 1,500 characters). The same instructions apply on every device that uses Pocket LLM.
+- Conversation search looks only in the questions and answers currently shown. It does not search earlier versions of edited questions or regenerated answers, or the contents of attached files.
+- Answer notifications do not go through any outside server. For that reason, they can be shown only while Pocket LLM is still open in the background. In a browser on a computer, you are notified even while you are looking at another tab or window. On a phone, the system may put the app to sleep a few minutes after it goes to the background, and then it cannot notify you. On an iPhone, notifications can be turned on only in the app added to the home screen.
+- Keeping the computer awake works on a Mac, and on Windows only with the installed app (not when running from source on Windows, and not on Linux). The display can still turn off, and the sleep caused by closing a laptop's lid is not prevented.
+- Only one large model is loaded at a time. When you switch to another model, the one that was loaded is unloaded first.
+- Ollama tries to load a model even when memory is short, so if you choose a large model while free memory is low, answers can be delayed by several minutes. Use the memory indicator in the model picker as a guide.
+- The memory guidance appears only on a Mac, and its thresholds are values measured on a single 32 GB Mac. On other Macs, the thresholds for "메모리 빠듯함" (Memory is tight) and "메모리 부족" (Not enough memory) may be slightly off.
 
-## 라이선스
+## License
 
 Copyright 2026 DrunkenPoy
 
-[Apache License 2.0](LICENSE)으로 배포합니다. 자유롭게 쓰고, 고치고, 다시 배포할 수 있습니다. 다시 배포할 때는 라이선스 사본과 저작권 표시를 함께 넣고, 고친 파일에는 고쳤다는 표시를 남겨야 합니다. 보증은 없습니다.
+Distributed under the [Apache License 2.0](LICENSE). You are free to use it, modify it, and redistribute it. When you redistribute it, you must include a copy of the license and the copyright notice, and mark the files you changed as changed. There is no warranty.
 
-설치 파일에는 Node.js, Tailscale 라이브러리 등이 함께 들어 있고, 각 라이선스는 앱 안의 `THIRD_PARTY_LICENSES.txt`에 있습니다. `npm ci`로 내려받는 라이브러리는 각자의 라이선스(MIT, BSD-3-Clause, Apache-2.0 등)를 따릅니다. AI 모델은 이 저장소에 들어 있지 않으며, 모델마다 라이선스가 따로 있습니다.
+The installers bundle Node.js, the Tailscale library, and other components, and their licenses are in `THIRD_PARTY_LICENSES.txt` inside the app. The libraries downloaded by `npm ci` are under their own licenses (MIT, BSD-3-Clause, Apache-2.0, and others). AI models are not included in this repository, and each model has its own license.
